@@ -1,3 +1,9 @@
+## v1.4.4 (2026-12-02)
+
+### Fix
+
+- **deps**: upgrade cookie to 0.18.3 for GHSA-8wcq-xq25-7fhm
+
 ## v1.4.3 (2026-11-27)
 
 ### Fix
