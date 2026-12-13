@@ -9,6 +9,7 @@
     faded = false,
     count,
     onpick,
+    inherited = false,
   }: {
     tag: Tag;
     removable?: boolean;
@@ -21,10 +22,12 @@
     count?: string;
     /** A click on the name (a faded pill: give it to the rest). */
     onpick?: (t: Tag) => void;
+    /** From a folder above: a dotted outline in the kind's colour over a faint fill. */
+    inherited?: boolean;
   } = $props();
 </script>
 
-<span class="pill {tag.kind}" class:faded title={count}>
+<span class="pill {tag.kind}" class:faded class:inherited title={count}>
   {#if onpick}<button type="button" class="text pick" {disabled} title={count ? `${count} · add to all` : "Add to all"} onclick={() => onpick(tag)}
       >{tag.name}</button
     >{:else}<span class="text">{tag.name}</span>{/if}{#if tag.byUser && tag.kind !== "user"}<span class="by" title="Set by you" aria-label="set by you">✎</span>{/if}{#if removable}<button
@@ -80,10 +83,6 @@
     background: var(--tag-support);
     color: var(--tag-support-text);
   }
-  .scale {
-    background: var(--tag-scale);
-    color: var(--tag-scale-text);
-  }
   .creator {
     background: var(--tag-creator);
     color: var(--tag-creator-text);
@@ -91,6 +90,23 @@
   .edition {
     background: var(--tag-edition);
     color: var(--tag-edition-text);
+  }
+  .pill.inherited {
+    border: 1px dotted currentColor;
+    padding: 1px 7px;
+    background: transparent;
+  }
+  .pill.inherited.user {
+    color: var(--tag-user);
+  }
+  .pill.inherited.support {
+    color: var(--tag-support);
+  }
+  .pill.inherited.creator {
+    color: var(--tag-creator);
+  }
+  .pill.inherited.edition {
+    color: var(--tag-edition);
   }
   .by {
     font-size: 10px;

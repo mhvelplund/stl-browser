@@ -2,7 +2,7 @@
 //! Port of `prototype/stlindex/vtree.py`, with the lowercase naming rules.
 use std::collections::{BTreeSet, HashMap};
 
-use super::tags::{Tag, TagKind, exclusive, normalize, variant_tags};
+use super::tags::{Tag, TagKind, normalize, variant_tags};
 use super::{NodeId, NodeKind, Tree, common_real, parent_real};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +95,7 @@ fn credit_tags(designer: Option<&str>, edition: Option<&str>) -> Vec<Tag> {
     [mk(TagKind::Creator, designer), mk(TagKind::Edition, edition)].into_iter().flatten().collect()
 }
 
-/// The support and scale tags every variant label has.
+/// The Supported flag, when every variant label has it.
 fn common_variant_tags(variants: &[String]) -> Vec<Tag> {
     let mut labels: Vec<&str> = variants.iter().map(String::as_str).collect();
     labels.sort();
@@ -166,7 +166,7 @@ pub fn build_models(input: &ModelsInput, with_files: bool) -> Tree {
         gnode.insert(g.id, id);
         let info = &mut b.t.nodes[id].info;
         (info.group_id, info.poster_asset_id, info.posters) = (Some(g.id), g.poster_asset_id, g.posters);
-        info.tags = exclusive(credit_tags(g.designer.as_deref(), g.edition.as_deref()));
+        info.tags = credit_tags(g.designer.as_deref(), g.edition.as_deref());
     }
     // parents may come after their children in id order; groups whose parent never appears are skipped
     let mut pending: Vec<&GroupRow> = input.groups.iter().filter(|g| g.parent_id.is_some()).collect();
@@ -178,7 +178,7 @@ pub fn build_models(input: &ModelsInput, with_files: bool) -> Tree {
             let n = &mut b.t.nodes[id];
             n.key = format!("m:{}/{}", g.collection, g.path);
             (n.info.group_id, n.info.poster_asset_id, n.info.posters) = (Some(g.id), g.poster_asset_id, g.posters);
-            n.info.tags = exclusive(credit_tags(g.designer.as_deref(), g.edition.as_deref()));
+            n.info.tags = credit_tags(g.designer.as_deref(), g.edition.as_deref());
             gnode.insert(g.id, id);
             false
         });
@@ -225,7 +225,8 @@ pub fn build_models(input: &ModelsInput, with_files: bool) -> Tree {
         i.variants = m.variants.clone();
         let mut tags = credit_tags(m.designer.as_deref(), m.edition.as_deref());
         tags.extend(common_variant_tags(&m.variants));
-        i.tags = exclusive(tags);
+        tags.sort();
+        i.tags = tags;
         if with_files {
             fill_model(&mut b, id, &mf, &ma);
         }
@@ -287,7 +288,7 @@ fn fill_model(b: &mut Builder, node: NodeId, files: &[&FileRow], assets: &[&Asse
         if split {
             parent = b.folder(node, &variant_folder(&f.variant), NodeKind::Variant);
             b.t.nodes[parent].key = format!("{mkey}#{}", f.variant);
-            b.t.nodes[parent].info.tags = exclusive(variant_tags(&f.variant));
+            b.t.nodes[parent].info.tags = variant_tags(&f.variant);
         }
         for part in f.part_group.split('/').filter(|p| !p.is_empty()) {
             let pkey = b.t.nodes[parent].key.clone();
@@ -296,7 +297,7 @@ fn fill_model(b: &mut Builder, node: NodeId, files: &[&FileRow], assets: &[&Asse
         }
         let id = leaf(b, parent, &f.name, NodeKind::File, &f.real, &f.key);
         (b.t.nodes[id].info.entry_id, b.t.nodes[id].info.file_kind) = (Some(f.entry_id), Some(f.kind.clone()));
-        b.t.nodes[id].info.tags = exclusive(variant_tags(&f.variant));
+        b.t.nodes[id].info.tags = variant_tags(&f.variant);
     }
 }
 

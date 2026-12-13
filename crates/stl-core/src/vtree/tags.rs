@@ -8,9 +8,10 @@ use super::{Node, NodeId, NodeKind, Tree};
 pub enum TagKind {
     User,
     Support,
-    Scale,
     Creator,
     Edition,
+    /// The Hidden flag: the user hid the item (see `hide`). Never generated, and not an ordinary tag.
+    Hidden,
 }
 
 impl TagKind {
@@ -18,9 +19,9 @@ impl TagKind {
         match self {
             TagKind::User => "user",
             TagKind::Support => "support",
-            TagKind::Scale => "scale",
             TagKind::Creator => "creator",
             TagKind::Edition => "edition",
+            TagKind::Hidden => "hidden",
         }
     }
 
@@ -28,9 +29,9 @@ impl TagKind {
         Some(match s {
             "user" => TagKind::User,
             "support" => TagKind::Support,
-            "scale" => TagKind::Scale,
             "creator" => TagKind::Creator,
             "edition" => TagKind::Edition,
+            "hidden" => TagKind::Hidden,
             _ => return None,
         })
     }
@@ -108,37 +109,70 @@ pub fn check_writable(t: &Tree, id: NodeId) -> Result<(), String> {
     }
 }
 
-/// Generated tags of a variant label such as `supported+25mm`.
-pub fn variant_tags(label: &str) -> Vec<Tag> {
-    let mk = |kind, name: &str| Tag { kind, name: name.to_string(), by_user: false };
-    label
-        .split('+')
-        .filter_map(|atom| {
-            let atom = atom.trim().to_lowercase();
-            if matches!(atom.as_str(), "supported" | "unsupported" | "lychee" | "chitubox") {
-                Some(mk(TagKind::Support, &atom))
-            } else if atom.strip_suffix("mm").is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())) {
-                Some(mk(TagKind::Scale, &atom))
-            } else {
-                None
-            }
-        })
-        .collect()
+/// The name of the one tag of the `support` kind: the Supported flag.
+pub const SUPPORTED: &str = "supported";
+
+/// The name of the one tag of the `hidden` kind: the Hidden flag.
+pub const HIDDEN: &str = "hidden";
+
+/// A yes/no attribute stored as a tag of its own kind, searched with `<key>:yes|no`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Flag {
+    Supported,
+    /// The user hid the item. Unlike Supported it never shows as an ordinary tag; see `hide`.
+    Hidden,
 }
 
-/// Apply the exclusivity rules, then sort and dedupe: supported and unsupported cancel each
-/// other, and more than one distinct scale gives no scale.
-pub fn exclusive(mut tags: Vec<Tag>) -> Vec<Tag> {
-    tags.sort();
-    tags.dedup();
-    let has = |tags: &[Tag], kind, name: &str| tags.iter().any(|t| t.kind == kind && t.name == name);
-    if has(&tags, TagKind::Support, "supported") && has(&tags, TagKind::Support, "unsupported") {
-        tags.retain(|t| !(t.kind == TagKind::Support && matches!(t.name.as_str(), "supported" | "unsupported")));
+impl Flag {
+    pub const ALL: [Flag; 2] = [Flag::Supported, Flag::Hidden];
+
+    pub fn kind(self) -> TagKind {
+        match self {
+            Flag::Supported => TagKind::Support,
+            Flag::Hidden => TagKind::Hidden,
+        }
     }
-    if tags.iter().filter(|t| t.kind == TagKind::Scale).count() > 1 {
-        tags.retain(|t| t.kind != TagKind::Scale);
+
+    /// The tag name that means the flag is on.
+    pub fn name(self) -> &'static str {
+        match self {
+            Flag::Supported => SUPPORTED,
+            Flag::Hidden => HIDDEN,
+        }
     }
-    tags
+
+    /// The search prefix, without the colon.
+    pub fn key(self) -> &'static str {
+        match self {
+            Flag::Supported => "supported",
+            Flag::Hidden => "hidden",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Flag> {
+        Flag::ALL.into_iter().find(|f| f.key().eq_ignore_ascii_case(s))
+    }
+
+    pub fn of_kind(kind: TagKind) -> Option<Flag> {
+        Flag::ALL.into_iter().find(|f| f.kind() == kind)
+    }
+
+    /// Whether `tags` have the flag on.
+    pub fn is_on(self, tags: &[Tag]) -> bool {
+        tags.iter().any(|t| t.kind == self.kind() && t.name == self.name())
+    }
+}
+
+/// Generated tags of a variant label such as `supported+25mm`: the Supported flag when an atom
+/// is `supported`, `lychee` or `chitubox`, unless the label also says `unsupported`.
+pub fn variant_tags(label: &str) -> Vec<Tag> {
+    let atoms: Vec<String> = label.split('+').map(|a| a.trim().to_lowercase()).collect();
+    let on = atoms.iter().any(|a| matches!(a.as_str(), "supported" | "lychee" | "chitubox"));
+    if on && !atoms.iter().any(|a| a == "unsupported") {
+        vec![Tag { kind: TagKind::Support, name: SUPPORTED.to_string(), by_user: false }]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The tags every one of `sets` has; empty when there are no sets.
@@ -188,31 +222,46 @@ pub fn copy_tags(models: &Tree, files: &mut Tree) {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ParsedQuery {
-    /// The name text: every term that is not a `tag:` term, joined by single spaces.
+    /// The name text: every term that is not a `tag:` or flag term, joined by single spaces.
     pub text: String,
     /// Normalised tag names.
     pub tags: Vec<String>,
+    /// `supported:yes|no` terms: the flag and whether it must be on.
+    pub flags: Vec<(Flag, bool)>,
 }
 
-/// Split `tag:x` / `tag:"x y"` terms from the name text.
+/// Split `tag:x` / `tag:"x y"` and `supported:yes|no` terms from the name text.
 pub fn parse_query(q: &str) -> ParsedQuery {
     let mut text: Vec<&str> = Vec::new();
     let mut tags = Vec::new();
+    let mut flags = Vec::new();
     let mut rest = q;
     loop {
         rest = rest.trim_start();
         if rest.is_empty() {
             break;
         }
-        if rest.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("tag:")) {
-            let after = &rest[4..];
+        let prefix = rest.split_once(':').map(|(p, _)| p).and_then(|p| {
+            if p.eq_ignore_ascii_case("tag") {
+                Some(None)
+            } else {
+                Flag::parse(p).map(Some)
+            }
+        });
+        if let Some(flag) = prefix {
+            let after = &rest[rest.find(':').unwrap() + 1..];
             let (value, tail) = if let Some(quoted) = after.strip_prefix('"') {
                 quoted.split_once('"').unwrap_or((quoted, ""))
             } else {
                 after.split_once(char::is_whitespace).unwrap_or((after, ""))
             };
-            if let Some(n) = normalize(value) {
-                tags.push(n);
+            match flag {
+                None => tags.extend(normalize(value)),
+                Some(f) => match normalize(value).as_deref() {
+                    Some("yes") => flags.push((f, true)),
+                    Some("no") => flags.push((f, false)),
+                    _ => {}
+                },
             }
             rest = tail;
         } else {
@@ -221,7 +270,7 @@ pub fn parse_query(q: &str) -> ParsedQuery {
             rest = tail;
         }
     }
-    ParsedQuery { text: text.join(" "), tags }
+    ParsedQuery { text: text.join(" "), tags, flags }
 }
 
 /// The user's tag edits, keyed by `tag_key`.
@@ -234,7 +283,14 @@ pub struct UserTags {
 }
 
 impl UserTags {
-    /// The node's own tags: generated ones minus hidden and minus kinds the user overrode,
+    /// The keys the user hid as items (the Hidden flag), not to be confused with `hidden` tags.
+    pub fn hidden_items(&self) -> super::hide::HiddenItems {
+        super::hide::HiddenItems::new(
+            self.set.iter().filter(|(_, tags)| tags.iter().any(|t| t.kind == TagKind::Hidden)).map(|(k, _)| k.clone()),
+        )
+    }
+
+    /// The node's own tags (the Hidden flag is not one): generated ones minus hidden tags and minus kinds the user overrode,
     /// plus the user-set ones, sorted by (kind, name). A shadowed node has its generated tags
     /// only: its folders' user tags and hides belong to its owner.
     pub fn effective(&self, n: &Node) -> Vec<Tag> {
@@ -242,7 +298,8 @@ impl UserTags {
             n.info.tags.clone()
         } else {
             let keys = &n.info.tag_keys;
-            let user: Vec<&Tag> = keys.iter().filter_map(|k| self.set.get(k)).flatten().collect();
+            let user: Vec<&Tag> =
+                keys.iter().filter_map(|k| self.set.get(k)).flatten().filter(|t| t.kind != TagKind::Hidden).collect();
             let hidden = self.hidden_pairs(keys);
             let mut out: Vec<Tag> = n
                 .info

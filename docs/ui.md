@@ -10,6 +10,9 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 - **Toolbar** (`Toolbar.svelte`): Back, Up, breadcrumbs (starting at "Library"), and icon buttons.
   - **The view toggle** is one button showing the view it switches *to*: a wireframe box (Models) in the Files view, or
     a page with three lines (Files) in the Models view. Its hover text is "Switch to Models?" / "Switch to Files?".
+  - **Show hidden** is an eye between the view toggle and Search, `aria-pressed` while hidden items are shown (a
+    struck-through eye while they are left out). Its hover text is "Show hidden items" / "Hide hidden items". It is off by
+    default and remembered; see [Hidden items](features.md#hidden-items).
   - **Search** is a magnifying glass, `aria-pressed` while the bar is open.
   - **Tags** shows or hides the tag panel.
   - **Rescan** is the 🗘 glyph (U+1F5D8, in "Segoe UI Symbol"). Its label is "Rescan folder" inside a folder and
@@ -17,13 +20,13 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   - **Add folder** opens the dialog plugin's folder picker.
   - Add and Rescan are disabled while an index run is busy.
 - **Search bar** (`SearchBar.svelte`), under the toolbar while search is open:
-  - the field, focused when the bar opens, with the placeholder "Search names, tag:name";
+  - the field, focused when the bar opens, with the placeholder "Search names, tag:name, supported:yes";
   - Free / Word / Regexp as a segmented control;
   - Aa (case), shown in the Files view only;
   - the scope ("in Library", "in coll › orc");
   - an error slot (bad regexp) and the truncation note;
   - the list/tile toggle;
-  - the `tag:` completion list.
+  - the `tag:`, `supported:` and `hidden:` completion list (the flag terms offer `yes` and `no`).
 
   Esc closes it, and clicking the glass again closes it too.
 - **Title row:** the folder name (or "Library") and `folderSummary` counts.
@@ -42,8 +45,9 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   Results stay until the next selection.
 - **Context menu** (`ContextMenu.svelte`), on a tile or a hit:
   - **Open**, **Extract to…**, **Rescan** (folders), and **Use as folder thumbnail** (image or mesh files, in listings
-    only);
-  - with several items selected, only Extract to….
+    only), then **Hide** or **Unhide** (the selection, or the right-clicked item; "Unhide" when every item is hidden
+    itself, through `edit_tags` with kind `hidden`);
+  - with several items selected, only Extract to… and Hide / Unhide.
 
   Escape, a click outside or scrolling closes it. The WebView's own menu is suppressed on tiles only.
 
@@ -57,7 +61,9 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   - a button with `title` = the real paths, one per line;
   - square art (`TileArt`), a badge top-left (the archive format, or `MODEL`), the name (ellipsis) and `subtitle()`;
   - with more than one carousel slot: ‹ › buttons on hover/focus and a `k / n` chip. The arrows don't select or open the
-    tile.
+    tile;
+  - a **hidden item** (`item.hide` set, listed because Show hidden is on or found by `hidden:`) is dimmed to 45 %
+    opacity (the tile's button, or the result row) and carries the hidden dot.
 - **`TileArt`:** a composite is a CSS 2×2 grid, and a pic (or a file's own `sub` picture) is one `<img>`
   (`object-fit: contain`, `draggable="false"`). An id with no url yet shows a pulsing skeleton. A `null` url, or no
   slot, shows `KindIcon`. While the pointer rests on a tile showing a mesh still (`hover` from `Tile`), the turntable
@@ -66,8 +72,26 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   (hex box), archive (box), mesh, image, other file, and a **box with a padlock** for locked archives. Locked tiles are
   tinted and never open.
 - **`TagDots`:** 8 px dots, one per tag kind, in the lower-right of the art (so the row height doesn't change), and at
-  the end of a result row. Hovering shows a popover of `TagPill`s grouped by kind. A user-set pill of a generated kind
-  has a ✎ mark.
+  the end of a result row. Props: `tags` (own, solid dots), `inherited` (from folders above) and `inline`. A kind only a
+  folder above has gets a **dotted dot**: a 1 px dotted ring in the kind's colour round a faint (30 %) fill, still 8 px;
+  an item with a tag of the kind shows the solid dot. Hovering shows a popover of `TagPill`s grouped by kind, then the
+  inherited pills in groups labelled "<Kind> · from above". A user-set pill of a generated kind has a ✎ mark. The
+  yellow dot and pill are labelled "Supported". The accessible label lists own tags, then inherited ones marked
+  "(from a folder above)". **The hidden dot** is a blue-grey dot (`--tag-hidden`) after the tag dots, fed from the
+  `hiding` prop (`Item.hide`), not from `tags`: solid when the item is hidden itself, dotted when hidden through a
+  folder above. Its popover entry reads "Hidden" / "Hidden · from above", and the label "Hidden" / "Hidden (from a
+  folder above)".
+- **`TagPill` `inherited`:** a dotted outline in the kind's colour with no fill; used in the dots popover only.
+- **`TagPanel` Supported toggle:** a checkbox above the tags, not a pill and not in the tag-kind menu. For one item it
+  is checked when the item's own tags have the flag; unchecked with "via `<folder>`" when only a folder above has it
+  (toggling still edits the item itself). Over a selection it is checked when all editable items have it,
+  indeterminate when some do, and a click sets it on for all unless it is on for all. Disabled for an item that shares
+  a folder with its owner. The flag is left out of the pill and "Removed tags" lists.
+- **`TagPanel` Hidden checkbox:** below Supported, labelled "Hidden", for the flag of *hidden items* (not hidden tags).
+  For one item it is checked when the item is hidden itself, and unchecked with "via `<folder>`" when only a folder
+  above hides it. Over a selection it is checked when all editable items are hidden themselves, indeterminate when
+  some are, and a click hides all unless all are hidden (`hideState`, `flagOp`). The section that lists the
+  generated tags the user removed is headed "Removed tags", with a Restore button each.
 
 ## Input
 
@@ -88,13 +112,14 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `grid.ts` | Column count, tile width, visible rows |
 | `nav.ts` | Immutable navigation history: `open`, `goTo`, `up`, `goBack`, `settle` (follow a fallback path), `crumbs` |
 | `items.ts` | Tile subtitles and the title-row summary (singular/plural) |
-| `indexrun.ts`, `extractrun.ts` | Status-bar text for finished index and extract runs ("Stopped after N of M") |
+| `indexrun.ts`, `extractrun.ts` | Status-bar text for finished index and extract runs ("Stopped after N of M", and the hidden files an extraction left out) |
 | `carousel.ts` | Slots from an item (and a file's own extra pictures), stepping, slot keys, and high/low thumbnail requests from the visible range |
 | `spin.ts` | The turntable strip's url for a mesh still, frame count and hover delay |
 | `dragstart.ts` | The 6 px drag threshold |
 | `search.ts` | Highlight runs from char marks (`Array.from`), the relative "where" path, the scope label |
-| `tags.ts` | Kind order and labels, dot kinds, grouping, `removalAction`, `mergeTags` for a selection |
-| `tagcomplete.ts` | `tag:` completion: the term under the caret, matching names, replacement |
+| `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited, hide)`: one `{ kind, inherited }` per kind, solid wins, a last hidden dot) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`), the Hidden checkbox and menu (`hideState`, `hideFrom`, `hideEntry`) |
+| `tagcomplete.ts` | `tag:`, `supported:` and `hidden:` completion: the term under the caret, matching names or `yes`/`no`, replacement |
+| `dragrun.ts` | The status-bar line for a drag that left items out (locked or too long, and hidden files) |
 | `selection.ts`, `band.ts`, `bandgesture.ts` | Selection model, rubber-band geometry, the band gesture with auto-scroll |
 
 Keep logic out of the `.svelte` files where it can be tested here. Tests import with a `.ts` extension
@@ -117,7 +142,8 @@ scheme follows the OS.
 
 There are more tokens (`--ctl-hover`, `--text-strong`, `--faint`, `--accent-hover`, `--tile-hover`, `--art`,
 `--art-ink`, `--chip`, `--chip-text`, `--warn`, `--error`) in the file. Each tag kind has `--tag-<kind>` and
-`--tag-<kind>-text` in both schemes: user green, support yellow, scale blue, creator red, edition purple. Use tokens,
+`--tag-<kind>-text` in both schemes: user green, support yellow, creator red, edition purple, and `--tag-hidden` for the
+hidden dot (dark `#8fa3bf`, light `#5b6b82`, text `#0f1a2b` / `#ffffff`), a neutral blue-grey. Use tokens,
 never literal colours, and check contrast in both schemes. Focus rings are `2px solid var(--accent)`.
 
 **Fonts:** `"IBM Plex Sans", "Segoe UI", system-ui, sans-serif` (and Plex Mono / Cascadia Mono). Nothing is fetched at
@@ -129,6 +155,7 @@ Wrap every access in try/catch.
 
 - `results-as-list`: search results as the compact list instead of tiles.
 - `tagPanel`: the tag panel is open.
+- `showHidden`: Show hidden is on (hidden items are listed, dimmed). Off when absent.
 
 The search bar's mode, case and open state are not remembered.
 
@@ -136,7 +163,9 @@ The search bar's mode, case and open state are not remembered.
 
 Some strings are pinned by tests or by the design, so change them with care:
 
-- the panel title `N items`;
+- the panel title `N items`, the checkbox "Hidden" (hidden items) and the section heading "Removed tags" (hidden tags);
+- the Show hidden hover texts "Show hidden items" / "Hide hidden items", and the notes "N hidden files left out of the
+  drag (Show hidden is off)" and "· N hidden files left out (Show hidden is off)" after an extraction;
 - the faded pill tooltip `k of N`;
 - the skip hint `N items share a folder with another item and are skipped`;
 - the footer `N selected`;

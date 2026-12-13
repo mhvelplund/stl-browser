@@ -211,7 +211,7 @@ fn tags_of(t: &Tree, path: &str) -> Vec<Tag> {
 }
 
 #[test]
-fn model_with_split_support_has_no_support_tag() {
+fn model_with_split_support_has_no_supported_flag() {
     let mut inp = input();
     inp.models[0].variants = vec![s("supported+25mm"), s("unsupported+25mm")];
     inp.files = vec![
@@ -220,14 +220,12 @@ fn model_with_split_support_has_no_support_tag() {
     ];
     let t = build_models(&inp, true);
     let m = format!("{COLL}/Elites/Archivist Zarvos (5E)");
-    assert_eq!(tags_of(&t, &m), vec![tag(TagKind::Scale, "25mm"), tag(TagKind::Edition, "5e")]);
-    let both = vec![tag(TagKind::Support, "supported"), tag(TagKind::Scale, "25mm")];
+    assert_eq!(tags_of(&t, &m), vec![tag(TagKind::Edition, "5e")]);
+    let both = vec![tag(TagKind::Support, "supported")];
     assert_eq!(tags_of(&t, &format!("{m}/supported · 25mm")), both);
     assert_eq!(tags_of(&t, &format!("{m}/supported · 25mm/a.stl")), both);
-    assert_eq!(
-        tags_of(&t, &format!("{m}/unsupported · 25mm/b.stl")),
-        vec![tag(TagKind::Support, "unsupported"), tag(TagKind::Scale, "25mm")]
-    );
+    assert!(tags_of(&t, &format!("{m}/unsupported · 25mm/b.stl")).is_empty());
+    assert!(tags_of(&t, &format!("{m}/unsupported · 25mm")).is_empty());
     assert!(tags_of(&t, &format!("{m}/docs/README.pdf")).is_empty());
 }
 

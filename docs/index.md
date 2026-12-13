@@ -35,7 +35,8 @@ crates/stl-core/    pure logic, no I/O
   names.rs            file kinds and name heuristics (variants, parts, image roles, parse_name, volume_name)
   resolve/            the model resolver: physical/logical trees, model detection, asset attachment, unit collapse
   vtree/              the tree type, naming rules and hover paths (mod.rs), models.rs and files.rs view builders,
-                      search.rs, filter.rs (shown endings), tags.rs, export.rs (export plans), locate.rs (view switch)
+                      search.rs, filter.rs (shown endings), tags.rs, hide.rs (hidden items), export.rs (export plans),
+                      locate.rs (view switch)
 crates/stl-scan/    archive access: archive.rs (ZIP/7Z/RAR behind one `Archive` trait), nested.rs, extract.rs,
                     session.rs (ExtractSession), discover.rs
 crates/stl-thumb/   cache.rs, image.rs, mesh.rs (STL/OBJ), preview.rs (3MF/LYS pictures), raster.rs (CPU renderer and
@@ -58,20 +59,23 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
   same shapes are mirrored in `app/src/lib/api.ts`.
 - **Events:** `index-progress`, `index-done`, `thumb-ready`, `extract-progress`, `extract-done`.
 - **The tree cache:** both view trees and their per-node counts are built once (on first use) into `AppState` and
-  swapped in by the index worker after each run. Per-call user data (`selected_thumb`, tags, hides) is read from the
+  swapped in by the index worker after each run. The counts with hidden items left out are cached per view in
+  `AppState::hide`, tagged with the views and the hidden keys' fingerprint. Per-call user data (`selected_thumb`, tags, hidden items, hidden tags) is read from the
   DB on each command, so edits need no rebuild.
 
 ## Data on disk: `~/.stl-browser/`
 
 `STL_BROWSER_HOME` points everything elsewhere (tests, `stlx`, scratch runs).
 
-- **`index.db`** (SQLite, WAL, `foreign_keys = ON`, 5 s busy timeout), schema version 6:
+- **`index.db`** (SQLite, WAL, `foreign_keys = ON`, 5 s busy timeout), schema version 8:
   - **Cached listings, rebuildable:** `roots` (added folders), `sources` (one per archive or folder of loose files, with
     `size`, `mtime`, a file-name fingerprint, `locked`, `error`), `entries` (every file, with `path`, `chain`, `size`,
     `crc`, `locked`).
   - **Resolved tables, rebuilt per (root, collection):** `groups`, `models`, `model_files`, `assets`, plus `resolved`
     (collections that are up to date). They never hold user data.
-  - **User data, never rebuilt:** `settings`, `selected_thumb`, `tags`, `node_tags`, `hidden_tags`. Keyed by stable
+  - **User data, never rebuilt:** `settings`, `selected_thumb`, `tags`, `node_tags`, `hidden_tags`. `node_tags` also
+    holds the Hidden flag of *hidden items* (tag kind `hidden`); `hidden_tags` holds *hidden tags*, the generated tags
+    the user removed. Keyed by stable
     path strings, never by row ids (ids change on every re-index). Rows for vanished paths are kept.
   - **Thumbnail bookkeeping:** `thumbs(entry_id, cache_rel, status, error)`, cascading with its entry.
 - **`thumbs/<location>/<content>.jpg`**: the regenerable thumbnail cache (see [`features.md`](features.md#thumbnails-and-the-carousel)).
@@ -87,7 +91,7 @@ update `crates/stl-index/tests/db.rs` (and the app's schema-version test).
 |---|---|---|
 | Node key, Models | `selected_thumb`, carousel choices | `m:<collection>/<path>`; variants `<model key>#<variant>`, parts `<parent key>/<part>`, `#images`, `#docs` |
 | Node key, Files | the same, and every leaf in both views | `f:<source path>|<entry path>`; disk folders `f:<folder path>|` |
-| Tag key | `node_tags`, `hidden_tags` | `r:` + real path, lowercased, `/` → `\`, trailing `\` trimmed |
+| Tag key | `node_tags` (tags and the Hidden flag), `hidden_tags` | `r:` + real path, lowercased, `/` → `\`, trailing `\` trimmed |
 
 Tag keys use real paths so a tag means the same thing in both views and survives adding an outer root, which changes
 `m:` keys.

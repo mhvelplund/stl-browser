@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+use stl_core::vtree::NodeId;
+use stl_core::vtree::hide::hide_state;
 use stl_core::vtree::tags::{Tag, TagKind, UserTags, check_writable, normalize};
 use stl_index::{scanstore, tagstore};
 
@@ -38,15 +40,16 @@ pub fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> {
     app_info_impl(&state)
 }
 
-pub fn list_folder_impl(state: &AppState, view: View, path: Vec<String>) -> Result<Listing, String> {
+pub fn list_folder_impl(state: &AppState, view: View, path: Vec<String>, show_hidden: bool) -> Result<Listing, String> {
     let views = state.views()?;
     let selected = selected_thumbs(state)?;
     let user = user_tags(state)?;
-    Ok(browse::list(&views, view, &path, &selected, &user, &state.shown))
+    let hide = state.hide(&views, view, &user, show_hidden);
+    Ok(browse::list(&views, view, &path, &selected, &user, &state.shown, &hide))
 }
 
-/// Every user-set and hidden tag.
-fn user_tags(state: &AppState) -> Result<UserTags, String> {
+/// Every user-set tag (the Hidden flag of hidden items included) and every hidden generated tag.
+pub(crate) fn user_tags(state: &AppState) -> Result<UserTags, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     tagstore::load(&conn).map_err(|e| e.to_string())
 }
@@ -95,10 +98,11 @@ pub fn select_thumb(state: tauri::State<'_, AppState>, node_key: String, image_k
 }
 
 /// List the folder at `path` (name segments from the root); falls back to the deepest folder
-/// that still exists, and says so in `Listing::path`.
+/// that still exists, and says so in `Listing::path`. Hidden items are left out unless
+/// `show_hidden`; a hidden folder along the path counts as missing then.
 #[tauri::command(async)]
-pub fn list_folder(state: tauri::State<'_, AppState>, view: View, path: Vec<String>) -> Result<Listing, String> {
-    list_folder_impl(&state, view, path)
+pub fn list_folder(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, show_hidden: bool) -> Result<Listing, String> {
+    list_folder_impl(&state, view, path, show_hidden)
 }
 
 pub fn locate_impl(state: &AppState, from: View, path: &[String], to: View) -> Result<Vec<String>, String> {
@@ -120,15 +124,18 @@ pub fn search_impl(
     query: String,
     mode: SearchMode,
     case_sensitive: bool,
+    show_hidden: bool,
 ) -> Result<Found, String> {
     let views = state.views()?;
     let selected = selected_thumbs(state)?;
     let user = user_tags(state)?;
+    let hide = state.hide(&views, view, &user, show_hidden);
     let q = browse::Query { text: &query, mode, case_sensitive };
-    browse::search(&views, view, &path, &q, &selected, &user, &state.shown)
+    browse::search(&views, view, &path, &q, &selected, &user, &state.shown, &hide)
 }
 
 /// The folders and files below `path` whose names match `query` (at most `SEARCH_LIMIT`).
+/// Hidden items are left out unless `show_hidden` or the query has a `hidden:yes|no` term.
 #[tauri::command(async)]
 pub fn search(
     state: tauri::State<'_, AppState>,
@@ -137,8 +144,9 @@ pub fn search(
     query: String,
     mode: SearchMode,
     case_sensitive: bool,
+    show_hidden: bool,
 ) -> Result<Found, String> {
-    search_impl(&state, view, path, query, mode, case_sensitive)
+    search_impl(&state, view, path, query, mode, case_sensitive, show_hidden)
 }
 
 pub fn node_tags_impl(state: &AppState, view: View, path: Vec<String>, name: String) -> Result<NodeTags, String> {
@@ -193,7 +201,7 @@ pub fn unhide_tag_impl(state: &AppState, view: View, path: Vec<String>, name: St
     write_tag(state, view, path, name, kind, tag, tagstore::unhide)
 }
 
-/// Tag a node with a user value (a scale, support or creator replaces the old one of its kind).
+/// Tag a node with a user value (a support or creator value replaces the old one of its kind).
 #[tauri::command(async)]
 pub fn add_tag(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
     add_tag_impl(&state, view, path, name, kind, tag)
@@ -225,6 +233,8 @@ pub struct TargetTags {
     pub editable: bool,
     /// Not editable, but its owner is one of the targets (so it is tagged through the owner).
     pub covered: bool,
+    /// The Hidden flag (hidden items, not hidden tags): `"own"`, `"inherited"` or none.
+    pub hide: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,17 +265,28 @@ struct Facts {
     own: Vec<Tag>,
     hidden: Vec<Tag>,
     generated: Vec<Tag>,
+    /// Every key of the node is a hidden key (the Hidden checkbox is on).
+    hide_own: bool,
+    /// Some key carries the Hidden flag.
+    hide_any: bool,
+    hide: Option<&'static str>,
 }
 
 fn target_facts(state: &AppState, view: View, targets: &[Target], user: &UserTags) -> Result<Vec<Facts>, String> {
     let views = state.views()?;
     let t = &views.get(view).tree;
-    let ids = targets.iter().map(|g| browse::locate_node(&views, view, &g.path, &g.name).map(|a| a.id)).collect::<Result<Vec<_>, _>>()?;
-    Ok(ids
+    let at = targets.iter().map(|g| browse::locate_node(&views, view, &g.path, &g.name)).collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<NodeId> = at.iter().map(|a| a.id).collect();
+    let items = user.hidden_items();
+    Ok(at
         .iter()
-        .map(|&id| {
-            let n = &t.nodes[id];
+        .map(|a| {
+            let n = &t.nodes[a.id];
+            let above = a.ancestors.iter().any(|(i, _)| items.is_hidden(&t.nodes[*i]));
             Facts {
+                hide_own: items.is_own(n),
+                hide_any: n.info.tag_keys.iter().any(|k| user.set.get(k).is_some_and(|v| v.iter().any(|t| t.kind == TagKind::Hidden))),
+                hide: hide_state(&items, n, above).map(|h| h.as_str()),
                 keys: n.info.tag_keys.clone(),
                 editable: !n.info.tag_keys.is_empty() && n.info.tag_owner.is_none(),
                 covered: n.info.tag_owner.is_some_and(|o| ids.contains(&o)),
@@ -282,7 +303,13 @@ pub fn nodes_tags_impl(state: &AppState, view: View, targets: Vec<Target>) -> Re
     let views = |tags: &[Tag]| tags.iter().map(TagView::from).collect();
     Ok(target_facts(state, view, &targets, &user)?
         .into_iter()
-        .map(|f| TargetTags { own: views(&f.own), hidden: views(&f.hidden), editable: f.editable, covered: f.covered })
+        .map(|f| TargetTags {
+            own: views(&f.own),
+            hidden: views(&f.hidden),
+            editable: f.editable,
+            covered: f.covered,
+            hide: f.hide.map(String::from),
+        })
         .collect())
 }
 
@@ -311,6 +338,16 @@ pub fn edit_tags_impl(state: &AppState, view: View, targets: Vec<Target>, op: Ed
             continue;
         }
         let write = |w: Write| w(&conn, &f.keys, kind, &name).map_err(|e| e.to_string());
+        if kind == TagKind::Hidden {
+            // the flag of hidden items: on is `add`, off is `remove`, and neither touches tags
+            let changed = match op {
+                EditOp::Add | EditOp::Fill if !f.hide_own => write(tagstore::add).map(|()| true)?,
+                EditOp::Remove if f.hide_any => write(tagstore::remove).map(|()| true)?,
+                _ => false,
+            };
+            out.changed += u32::from(changed);
+            continue;
+        }
         let set: Vec<&Tag> = f.keys.iter().filter_map(|k| user.set.get(k)).flatten().collect();
         let user_set = set.iter().any(|t| is(t));
         let hidden = f.hidden.iter().any(is);
@@ -359,6 +396,7 @@ pub fn edit_tags(state: tauri::State<'_, AppState>, view: View, targets: Vec<Tar
 }
 
 /// The user-set tags in use plus every generated tag in the Models tree, sorted by (kind, name).
+/// Flags such as Supported are left out: they are searched with their own prefix.
 pub fn all_tags_impl(state: &AppState) -> Result<Vec<TagView>, String> {
     let views = state.views()?;
     let mut all: Vec<stl_core::vtree::tags::Tag> = {
@@ -369,6 +407,7 @@ pub fn all_tags_impl(state: &AppState) -> Result<Vec<TagView>, String> {
     .map(|(kind, name)| stl_core::vtree::tags::Tag { kind, name, by_user: true })
     .collect();
     all.extend(views.generated.iter().cloned());
+    all.retain(|t| stl_core::vtree::tags::Flag::of_kind(t.kind).is_none());
     all.sort();
     all.dedup();
     Ok(all.iter().map(TagView::from).collect())
@@ -499,7 +538,7 @@ mod tests {
         let s = status_impl(&state).unwrap();
         assert!(s.roots[0].missing);
         // still browsable from the index
-        assert_eq!(list_folder_impl(&state, View::Models, vec![]).unwrap().items.len(), 1);
+        assert_eq!(list_folder_impl(&state, View::Models, vec![], false).unwrap().items.len(), 1);
     }
 
     #[test]

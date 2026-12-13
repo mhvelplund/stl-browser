@@ -23,7 +23,7 @@ Built with Rust and Tauri 2, with a Svelte 5 + TypeScript UI. **Windows and macO
 - **Drag-out and "Extract to…":** drag a model, file or folder straight out of an archive into Explorer or Finder, or
   extract it to a folder of your choice.
 - **Search and tags:** search names below the open folder (Free, Word or Regexp), tag items yourself or use the
-  generated support, scale, creator and edition tags, and search with `tag:` terms.
+  generated support, creator and edition tags, and search with `tag:` terms.
 - **Multi-select:** select with Ctrl/Shift-click or a rubber band, then tag, drag or extract the selection together.
 
 See [`docs/known-issues.md`](docs/known-issues.md) for known issues and ideas not built yet.

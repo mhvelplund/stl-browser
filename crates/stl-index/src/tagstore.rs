@@ -1,7 +1,8 @@
-//! User tag edits: user-set tags (`tags` + `node_tags`) and hidden generated tags (`hidden_tags`),
+//! User tag edits: user-set tags (`tags` + `node_tags`, which also hold the Hidden flag of hidden
+//! items) and hidden generated tags (`hidden_tags`),
 //! keyed by tag key. All of it is user data, so a re-index never touches it.
 use rusqlite::{Connection, params};
-use stl_core::vtree::tags::{Tag, TagKind, UserTags, normalize};
+use stl_core::vtree::tags::{HIDDEN, SUPPORTED, Tag, TagKind, UserTags, normalize};
 
 use crate::scanstore::IndexError;
 
@@ -40,7 +41,21 @@ fn clean(kind: TagKind, name: &str) -> Result<String, IndexError> {
     if !kind.settable() {
         return Err(IndexError::Invalid(format!("{} tags can't be set", kind.as_str())));
     }
-    normalize(name).ok_or_else(|| IndexError::Invalid("a tag name can't be empty".into()))
+    let name = normalize(name).ok_or_else(|| IndexError::Invalid("a tag name can't be empty".into()))?;
+    check_flag(kind, &name)?;
+    Ok(name)
+}
+
+/// The `support` kind is a flag with the one name `supported`, the `hidden` kind one with the
+/// name `hidden`.
+fn check_flag(kind: TagKind, name: &str) -> Result<(), IndexError> {
+    if kind == TagKind::Support && name != SUPPORTED {
+        return Err(IndexError::Invalid(format!("support is a flag; \"{name}\" isn't a value of it")));
+    }
+    if kind == TagKind::Hidden && name != HIDDEN {
+        return Err(IndexError::Invalid(format!("hidden is a flag; \"{name}\" isn't a value of it")));
+    }
+    Ok(())
 }
 
 /// Delete `tags` rows no key uses any more.
@@ -49,14 +64,14 @@ fn prune(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Tag every key with `name`. A non-`User` kind replaces the kind's other user-set values.
+/// Tag every key with `name`. A kind other than `User` and `Support` keeps one user-set value, replacing the old.
 pub fn add(conn: &Connection, keys: &[String], kind: TagKind, name: &str) -> Result<(), IndexError> {
     let name = clean(kind, name)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute("INSERT OR IGNORE INTO tags(kind, name) VALUES (?1, ?2)", params![kind.as_str(), name])?;
     let id: i64 = tx.query_row("SELECT id FROM tags WHERE kind = ?1 AND name = ?2", params![kind.as_str(), name], |r| r.get(0))?;
     for key in keys {
-        if kind != TagKind::User {
+        if !matches!(kind, TagKind::User | TagKind::Support | TagKind::Hidden) {
             tx.execute(
                 "DELETE FROM node_tags WHERE tag_key = ?1 AND tag_id != ?2 AND tag_id IN (SELECT id FROM tags WHERE kind = ?3)",
                 params![key, id, kind.as_str()],
@@ -84,11 +99,16 @@ pub fn remove(conn: &Connection, keys: &[String], kind: TagKind, name: &str) -> 
     Ok(())
 }
 
-/// Hide a generated tag on every key.
+/// Hide a generated tag on every key (not to be confused with hiding an item: that is the
+/// `hidden` flag, set with `add`).
 pub fn hide(conn: &Connection, keys: &[String], kind: TagKind, name: &str) -> Result<(), IndexError> {
+    if kind == TagKind::Hidden {
+        return Err(IndexError::Invalid("the hidden flag is not a generated tag".into()));
+    }
     let Some(name) = normalize(name) else {
         return Err(IndexError::Invalid("a tag name can't be empty".into()));
     };
+    check_flag(kind, &name)?;
     let tx = conn.unchecked_transaction()?;
     for key in keys {
         tx.execute(

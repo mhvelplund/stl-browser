@@ -82,6 +82,7 @@
   class="tile"
   class:selected
   class:locked={item.kind === "locked"}
+  class:dim={item.hide !== null}
   role="presentation"
   onpointerenter={() => (hover = true)}
   onpointerleave={() => (hover = false)}
@@ -105,7 +106,7 @@
       <TileArt slot={all[slot] ?? null} {urls} {extras} kind={item.kind} fileKind={item.fileKind} {hover} />
       {#if badge}<span class="badge">{badge}</span>{/if}
       {#if all.length > 1}<span class="count">{slot + 1} / {all.length}</span>{/if}
-      <TagDots tags={item.tags} />
+      <TagDots tags={item.tags} inherited={item.inherited} hiding={item.hide} />
     </span>
     <span class="name">{#if marks}{#each runs(item.name, marks) as r, i (i)}{#if r.hit}<mark>{r.text}</mark>{:else}{r.text}{/if}{/each}{:else}{item.name}{/if}</span>
     <span class="sub">{caption ?? subtitle(item, view)}</span>
@@ -129,6 +130,10 @@
     border: 1px solid transparent;
     border-radius: 12px;
     box-sizing: border-box;
+  }
+  /* a hidden item, shown because Show hidden is on */
+  .tile.dim .main {
+    opacity: 0.45;
   }
   .tile:hover {
     background: var(--tile-hover);

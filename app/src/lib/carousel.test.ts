@@ -21,7 +21,9 @@ function item(o: Partial<Item>): Item {
     composite: [],
     pics: [],
     slot: 0,
+    hide: null,
     tags: [],
+    inherited: [],
     ...o,
   };
 }

@@ -9,6 +9,7 @@ const done: ExtractDone = {
   files: 12,
   dirs: 3,
   skipped: 0,
+  hidden: 0,
   failed: [],
   dest: "D:\out\orc",
   seconds: 1.25,
@@ -31,4 +32,9 @@ test("a stopped extraction says so", () => {
 
 test("an internal error is shown as such", () => {
   assert.equal(extractHint({ ...done, ok: false, error: "internal error" }), "Extract failed: internal error");
+});
+
+test("hidden files left out are reported", () => {
+  assert.equal(extractHint({ ...done, hidden: 3 }), "Extracted 12 files to D:\out\orc (1.3 s) · 3 hidden files left out (Show hidden is off)");
+  assert.equal(extractHint({ ...done, hidden: 1 }), "Extracted 12 files to D:\out\orc (1.3 s) · 1 hidden file left out (Show hidden is off)");
 });

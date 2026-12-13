@@ -2,7 +2,19 @@
   import { untrack } from "svelte";
   import * as api from "./api";
   import type { EditOp, NodeTags, Owner, Tag, TagKind, Target, TargetTags, View } from "./api";
-  import { groupByKind, KIND_LABEL, mergeTags, removalAction, type MergedTag } from "./tags";
+  import {
+    flagOp,
+    groupByKind,
+    hideFrom,
+    hideState,
+    KIND_LABEL,
+    mergeTags,
+    removalAction,
+    supportedState,
+    withoutFlags,
+    type FlagState,
+    type MergedTag,
+  } from "./tags";
   import TagPill from "./TagPill.svelte";
 
   let {
@@ -29,7 +41,7 @@
     onowner: (owner: Owner) => void;
   } = $props();
 
-  const SETTABLE: TagKind[] = ["user", "support", "scale", "creator"];
+  const SETTABLE: TagKind[] = ["user", "creator"];
 
   let data = $state<NodeTags | null>(null);
   let known = $state<Tag[]>([]);
@@ -39,7 +51,7 @@
 
   /** The library root can't be tagged. */
   const taggable = $derived(path.length > 0 || name !== "");
-  const groups = $derived(data ? groupByKind(data.own) : []);
+  const groups = $derived(data ? groupByKind(withoutFlags(data.own)) : []);
   /** Set when the target shares its folder with the node above: that one is tagged instead. */
   const owner = $derived(data?.owner ?? null);
   const suggestions = $derived([...new Set(known.filter((t) => t.kind === kind).map((t) => t.name))].sort());
@@ -50,10 +62,47 @@
   const targetsKey = $derived(JSON.stringify(targets));
   let many = $state<TargetTags[] | null>(null);
   const merged = $derived(many ? mergeTags(many) : null);
-  const mergedGroups = $derived(merged ? (groupByKind(merged.tags) as [TagKind, MergedTag[]][]) : []);
+  const mergedGroups = $derived(merged ? (groupByKind(withoutFlags(merged.tags)) as [TagKind, MergedTag[]][]) : []);
   /** None of the selected items can be tagged here. */
   const allSkipped = $derived(!!merged && merged.total === 0);
   const locked = $derived(multi ? allSkipped : !!owner);
+  /** The Supported toggle: over the editable selected items, or the one item's own tags. */
+  const supported: FlagState = $derived(
+    multi ? supportedState((many ?? []).filter((t) => t.editable).map((t) => t.own)) : supportedState(data ? [data.own] : []),
+  );
+  /** The folder a single item gets Supported from when it doesn't have it itself. */
+  const supportedFrom = $derived(
+    !multi && supported === "off" ? (data?.inherited.find((i) => i.tag.kind === "support")?.from ?? null) : null,
+  );
+  let supportedBox: HTMLInputElement | undefined = $state();
+  $effect(() => {
+    if (supportedBox) supportedBox.indeterminate = supported === "mixed";
+  });
+
+  /** The Hidden checkbox (hidden items, not hidden tags): checked for items hidden themselves. */
+  const hidden: FlagState = $derived(
+    multi ? hideState(many ?? []) : data ? (data.hide === "own" ? "on" : "off") : "off",
+  );
+  /** The folder a single item is hidden through when it isn't hidden itself. */
+  const hiddenFrom = $derived(!multi && data?.hide === "inherited" ? hideFrom(data.hideFrom) : null);
+  let hiddenBox: HTMLInputElement | undefined = $state();
+  $effect(() => {
+    if (hiddenBox) hiddenBox.indeterminate = hidden === "mixed";
+  });
+
+  function toggleHidden() {
+    const op = flagOp(hidden);
+    return edit("change Hidden", async () => {
+      await api.editTags(view, multi ? targets : [{ path, name }], op, "hidden", "hidden");
+    });
+  }
+
+  function toggleSupported() {
+    const op = flagOp(supported);
+    return edit("change Supported", async () => {
+      await api.editTags(view, multi ? targets : [{ path, name }], op, "support", "supported");
+    });
+  }
 
   async function reload() {
     const my = ++seq;
@@ -144,6 +193,32 @@
   const skippedHint = (n: number) => `${n} item${n === 1 ? " shares a folder" : "s share a folder"} with another item and ${n === 1 ? "is" : "are"} skipped`;
 </script>
 
+{#snippet supportedToggle()}
+  <label class="flag" title="Whether the item is supported for printing">
+    <input
+      bind:this={supportedBox}
+      type="checkbox"
+      checked={supported === "on"}
+      disabled={locked}
+      onchange={toggleSupported}
+    />
+    Supported
+    {#if supportedFrom}
+      <span class="hint">via {supportedFrom.join(" › ") || "Library"}</span>
+    {/if}
+  </label>
+{/snippet}
+
+{#snippet hiddenToggle()}
+  <label class="flag" title="Hide the item and everything in it, unless Show hidden is on">
+    <input bind:this={hiddenBox} type="checkbox" checked={hidden === "on"} disabled={locked} onchange={toggleHidden} />
+    Hidden
+    {#if hiddenFrom}
+      <span class="hint">via {hiddenFrom}</span>
+    {/if}
+  </label>
+{/snippet}
+
 {#snippet addForm()}
   <form class="add" onsubmit={add}>
     <select bind:value={kind} aria-label="Tag kind" disabled={locked}>
@@ -163,6 +238,8 @@
     {#if merged && merged.skipped > 0}
       <p class="hint">{skippedHint(merged.skipped)}</p>
     {/if}
+    {@render supportedToggle()}
+    {@render hiddenToggle()}
     <section>
       <h3>Tags</h3>
       {#if mergedGroups.length}
@@ -200,6 +277,8 @@
         >; tag {o.name} instead
       </p>
     {/if}
+    {@render supportedToggle()}
+    {@render hiddenToggle()}
     <section>
       <h3>Tags</h3>
       {#if groups.length}
@@ -228,10 +307,10 @@
         </span>
       </section>
     {/if}
-    {#if data?.hidden.length}
+    {#if data && withoutFlags(data.hidden).length}
       <section>
-        <h3>Hidden</h3>
-        {#each data.hidden as t (t.kind + ":" + t.name)}
+        <h3>Removed tags</h3>
+        {#each withoutFlags(data.hidden) as t (t.kind + ":" + t.name)}
           <div class="row hidden">
             <TagPill tag={t} />
             <button type="button" class="restore" disabled={!!owner} onclick={() => restore(t)}>Restore</button>
@@ -287,6 +366,12 @@
     flex-wrap: wrap;
     gap: 4px;
     min-width: 0;
+  }
+  .flag {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
   }
   .hidden {
     align-items: center;
