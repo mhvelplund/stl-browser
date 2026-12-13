@@ -5,18 +5,18 @@ import { dotKinds, groupByKind, KIND_LABEL, mergeTags, removalAction } from "./t
 const t = (kind: any, name: string, byUser = false) => ({ kind, name, byUser });
 
 test("dot kinds are distinct and in kind order", () => {
-  const tags = [t("scale", "25mm"), t("user", "b"), t("user", "a"), t("support", "supported")];
-  assert.deepEqual(dotKinds(tags), ["user", "support", "scale"]);
+  const tags = [t("creator", "acme"), t("user", "b"), t("user", "a"), t("support", "supported")];
+  assert.deepEqual(dotKinds(tags), ["user", "support", "creator"]);
   assert.deepEqual(dotKinds([]), []);
 });
 
 test("group by kind sorts the names inside a kind", () => {
-  const g = groupByKind([t("user", "zed"), t("scale", "32mm"), t("user", "alpha"), t("scale", "25mm")]);
+  const g = groupByKind([t("user", "zed"), t("creator", "zed"), t("user", "alpha"), t("creator", "acme")]);
   assert.deepEqual(
     g.map(([k, ts]) => [k, ts.map((x) => x.name)]),
     [
       ["user", ["alpha", "zed"]],
-      ["scale", ["25mm", "32mm"]],
+      ["creator", ["acme", "zed"]],
     ],
   );
 });
@@ -28,8 +28,8 @@ test("kind labels", () => {
 
 test("removing a user-set tag deletes it, a generated one is hidden", () => {
   assert.equal(removalAction(t("user", "wip", true)), "remove");
-  assert.equal(removalAction(t("scale", "32mm", true)), "remove");
-  assert.equal(removalAction(t("scale", "32mm", false)), "hide");
+  assert.equal(removalAction(t("creator", "zed", true)), "remove");
+  assert.equal(removalAction(t("creator", "zed", false)), "hide");
   assert.equal(removalAction(t("edition", "lychee")), "hide");
 });
 

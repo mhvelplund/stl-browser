@@ -8,7 +8,6 @@ use super::{Node, NodeId, NodeKind, Tree};
 pub enum TagKind {
     User,
     Support,
-    Scale,
     Creator,
     Edition,
 }
@@ -18,7 +17,6 @@ impl TagKind {
         match self {
             TagKind::User => "user",
             TagKind::Support => "support",
-            TagKind::Scale => "scale",
             TagKind::Creator => "creator",
             TagKind::Edition => "edition",
         }
@@ -28,7 +26,6 @@ impl TagKind {
         Some(match s {
             "user" => TagKind::User,
             "support" => TagKind::Support,
-            "scale" => TagKind::Scale,
             "creator" => TagKind::Creator,
             "edition" => TagKind::Edition,
             _ => return None,
@@ -117,8 +114,6 @@ pub fn variant_tags(label: &str) -> Vec<Tag> {
             let atom = atom.trim().to_lowercase();
             if matches!(atom.as_str(), "supported" | "unsupported" | "lychee" | "chitubox") {
                 Some(mk(TagKind::Support, &atom))
-            } else if atom.strip_suffix("mm").is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())) {
-                Some(mk(TagKind::Scale, &atom))
             } else {
                 None
             }
@@ -127,16 +122,13 @@ pub fn variant_tags(label: &str) -> Vec<Tag> {
 }
 
 /// Apply the exclusivity rules, then sort and dedupe: supported and unsupported cancel each
-/// other, and more than one distinct scale gives no scale.
+/// other.
 pub fn exclusive(mut tags: Vec<Tag>) -> Vec<Tag> {
     tags.sort();
     tags.dedup();
     let has = |tags: &[Tag], kind, name: &str| tags.iter().any(|t| t.kind == kind && t.name == name);
     if has(&tags, TagKind::Support, "supported") && has(&tags, TagKind::Support, "unsupported") {
         tags.retain(|t| !(t.kind == TagKind::Support && matches!(t.name.as_str(), "supported" | "unsupported")));
-    }
-    if tags.iter().filter(|t| t.kind == TagKind::Scale).count() > 1 {
-        tags.retain(|t| t.kind != TagKind::Scale);
     }
     tags
 }

@@ -193,7 +193,7 @@ pub fn unhide_tag_impl(state: &AppState, view: View, path: Vec<String>, name: St
     write_tag(state, view, path, name, kind, tag, tagstore::unhide)
 }
 
-/// Tag a node with a user value (a scale, support or creator replaces the old one of its kind).
+/// Tag a node with a user value (a support or creator value replaces the old one of its kind).
 #[tauri::command(async)]
 pub fn add_tag(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
     add_tag_impl(&state, view, path, name, kind, tag)

@@ -29,7 +29,7 @@
     onowner: (owner: Owner) => void;
   } = $props();
 
-  const SETTABLE: TagKind[] = ["user", "support", "scale", "creator"];
+  const SETTABLE: TagKind[] = ["user", "support", "creator"];
 
   let data = $state<NodeTags | null>(null);
   let known = $state<Tag[]>([]);

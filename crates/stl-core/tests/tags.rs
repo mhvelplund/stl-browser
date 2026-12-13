@@ -33,8 +33,10 @@ fn tag_key_normalises_separators() {
 fn variant_atoms() {
     assert_eq!(
         variant_tags("supported+25mm"),
-        vec![tag(TagKind::Support, "supported", false), tag(TagKind::Scale, "25mm", false)]
+        vec![tag(TagKind::Support, "supported", false)]
     );
+    assert!(variant_tags("25mm").is_empty());
+    assert!(variant_tags("unsupported+32mm") == vec![tag(TagKind::Support, "unsupported", false)]);
     assert_eq!(variant_tags("lychee"), vec![tag(TagKind::Support, "lychee", false)]);
     assert!(variant_tags("").is_empty());
     assert!(variant_tags("finished").is_empty());
@@ -43,10 +45,13 @@ fn variant_atoms() {
 #[test]
 fn exclusive_drops_conflicts() {
     let s = |n: &str| tag(TagKind::Support, n, false);
-    let sc = |n: &str| tag(TagKind::Scale, n, false);
     assert_eq!(exclusive(vec![s("supported"), s("unsupported"), s("lychee")]), vec![s("lychee")]);
-    assert_eq!(exclusive(vec![sc("25mm"), sc("32mm")]), vec![]);
-    assert_eq!(exclusive(vec![sc("25mm"), sc("25mm")]), vec![sc("25mm")]);
+    assert_eq!(exclusive(vec![s("lychee"), s("lychee")]), vec![s("lychee")]);
+}
+
+#[test]
+fn scale_is_not_a_tag_kind() {
+    assert_eq!(TagKind::parse("scale"), None);
 }
 
 #[test]
@@ -71,17 +76,17 @@ fn parse_query_edge_cases() {
 #[test]
 fn override_and_restore() {
     let supported = tag(TagKind::Support, "supported", false);
-    let scale = tag(TagKind::Scale, "25mm", false);
-    let n = node_with(&[r"D:\M\Orc"], vec![supported.clone(), scale.clone()]);
+    let creator = tag(TagKind::Creator, "acme", false);
+    let n = node_with(&[r"D:\M\Orc"], vec![supported.clone(), creator.clone()]);
     let mut u = UserTags::default();
-    assert_eq!(u.effective(&n), vec![supported.clone(), scale]);
+    assert_eq!(u.effective(&n), vec![supported.clone(), creator]);
 
-    let user_scale = tag(TagKind::Scale, "32mm", true);
-    u.set.insert(tag_key(r"D:\M\Orc"), vec![user_scale.clone()]);
-    assert_eq!(u.effective(&n), vec![supported.clone(), user_scale.clone()]);
+    let user_creator = tag(TagKind::Creator, "zed", true);
+    u.set.insert(tag_key(r"D:\M\Orc"), vec![user_creator.clone()]);
+    assert_eq!(u.effective(&n), vec![supported.clone(), user_creator.clone()]);
 
     u.hidden.insert(tag_key(r"D:\M\Orc"), vec![(TagKind::Support, "supported".into())]);
-    assert_eq!(u.effective(&n), vec![user_scale]);
+    assert_eq!(u.effective(&n), vec![user_creator]);
     assert_eq!(u.hidden_of(&n), vec![supported]);
 
     let u = UserTags::default();
@@ -115,7 +120,7 @@ fn copy_tags_by_real_path_and_key() {
     copy_tags(&models, &mut files);
     assert_eq!(files.nodes[1].info.tags, sup);
 
-    let leaf = vec![tag(TagKind::Scale, "25mm", false)];
+    let leaf = vec![tag(TagKind::Creator, "acme", false)];
     let models = tree_with(r"D:.zip!x.stl", "f:k1", NodeKind::File, leaf.clone());
     let mut files = tree_with(r"D:\other.zip!y.stl", "f:k1", NodeKind::File, vec![]);
     copy_tags(&models, &mut files);
@@ -126,8 +131,8 @@ fn copy_tags_by_real_path_and_key() {
 fn copy_tags_takes_the_common_tags() {
     let mut models = Tree::new();
     for (name, tags) in [
-        ("a", vec![tag(TagKind::Support, "supported", false), tag(TagKind::Scale, "25mm", false)]),
-        ("b", vec![tag(TagKind::Scale, "25mm", false)]),
+        ("a", vec![tag(TagKind::Support, "supported", false), tag(TagKind::Creator, "acme", false)]),
+        ("b", vec![tag(TagKind::Creator, "acme", false)]),
     ] {
         let id = models.add(0, name, NodeKind::Model);
         models.nodes[id].real = vec![r"D:\M\Orc".to_string()];
@@ -135,7 +140,7 @@ fn copy_tags_takes_the_common_tags() {
     }
     let mut files = tree_with(r"d:\m\orc", "f:folder", NodeKind::Folder, vec![]);
     copy_tags(&models, &mut files);
-    assert_eq!(files.nodes[1].info.tags, vec![tag(TagKind::Scale, "25mm", false)]);
+    assert_eq!(files.nodes[1].info.tags, vec![tag(TagKind::Creator, "acme", false)]);
 }
 
 fn add_at(t: &mut Tree, name: &str, kind: NodeKind, tags: Vec<Tag>) {

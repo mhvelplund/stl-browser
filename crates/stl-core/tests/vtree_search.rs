@@ -185,8 +185,8 @@ fn scope_inside_tagged_folder_lists_children() {
 #[test]
 fn user_override_masks_generated_below() {
     let mut fx = tagged();
-    fx.t.nodes[fx.legion].info.tags.push(tag(TagKind::Scale, "32mm", true));
-    fx.t.nodes[fx.arm].info.tags = vec![tag(TagKind::Scale, "25mm", false)];
+    fx.t.nodes[fx.legion].info.tags.push(tag(TagKind::Creator, "zed", true));
+    fx.t.nodes[fx.arm].info.tags = vec![tag(TagKind::Creator, "acme", false)];
     let own = own_of(&fx.t);
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     let run = |q: &[&str]| {
@@ -194,8 +194,8 @@ fn user_override_masks_generated_below() {
         let filter = TagFilter { terms: &want, own: &own, start: Inherited::default() };
         ids(&search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100).0)
     };
-    assert!(run(&["25mm"]).is_empty());
-    assert_eq!(run(&["32mm"]), [fx.arm]);
+    assert!(run(&["acme"]).is_empty());
+    assert_eq!(run(&["zed"]), [fx.arm]);
 }
 
 #[test]
@@ -230,8 +230,8 @@ fn own_is_never_read_without_tag_terms() {
     assert_eq!(calls.get(), 0);
 }
 
-/// The regression: a user-set scale on a variant didn't mask the model's generated scale, so
-/// `tag:25mm` still found the variant's subtree.
+/// The regression: a user-set creator on a variant didn't mask the model's generated creator, so
+/// `tag:acme` still found the variant's subtree.
 #[test]
 fn user_value_masks_generated_inherited_from_above() {
     let mut t = Tree::new();
@@ -241,8 +241,8 @@ fn user_value_masks_generated_inherited_from_above() {
     let arm_a = t.add(va, "arm.stl", NodeKind::File);
     let vb = t.add(model, "b", NodeKind::Variant);
     let arm_b = t.add(vb, "arm.stl", NodeKind::File);
-    t.nodes[model].info.tags = vec![tag(TagKind::Scale, "25mm", false)];
-    t.nodes[va].info.tags = vec![tag(TagKind::Scale, "32mm", true)];
+    t.nodes[model].info.tags = vec![tag(TagKind::Creator, "acme", false)];
+    t.nodes[va].info.tags = vec![tag(TagKind::Creator, "zed", true)];
     let own = own_of(&t);
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     let run = |q: &[&str]| {
@@ -250,12 +250,12 @@ fn user_value_masks_generated_inherited_from_above() {
         let filter = TagFilter { terms: &want, own: &own, start: Inherited::default() };
         ids(&search(&t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100).0)
     };
-    assert_eq!(run(&["25mm"]), [arm_b]);
-    assert_eq!(run(&["32mm"]), [arm_a]);
+    assert_eq!(run(&["acme"]), [arm_b]);
+    assert_eq!(run(&["zed"]), [arm_a]);
     // the same through a scope inside the variant
     let scope = segs(&["vol", "warrior", "a"]);
     let start = Inherited::along(&t, &scope, &own);
-    let want = terms(&["25mm"]);
+    let want = terms(&["acme"]);
     let filter = TagFilter { terms: &want, own: &own, start };
     assert!(search(&t, va, &scope, Some(&m), Field::Name, &|_| true, &filter, 100).0.is_empty());
 }

@@ -31,11 +31,11 @@ fn add_and_load() {
 fn setting_a_kind_replaces_the_old_value() {
     let (_d, conn) = open();
     let k = keys(&["r:a"]);
-    tagstore::add(&conn, &k, TagKind::Scale, "25mm").unwrap();
-    tagstore::add(&conn, &k, TagKind::Scale, "32mm").unwrap();
+    tagstore::add(&conn, &k, TagKind::Creator, "acme").unwrap();
+    tagstore::add(&conn, &k, TagKind::Creator, "zed").unwrap();
     let t = tagstore::load(&conn).unwrap();
-    assert_eq!(t.set["r:a"], vec![Tag { kind: TagKind::Scale, name: "32mm".into(), by_user: true }]);
-    assert_eq!(tagstore::names(&conn).unwrap(), vec![(TagKind::Scale, "32mm".to_string())]);
+    assert_eq!(t.set["r:a"], vec![Tag { kind: TagKind::Creator, name: "zed".into(), by_user: true }]);
+    assert_eq!(tagstore::names(&conn).unwrap(), vec![(TagKind::Creator, "zed".to_string())]);
 }
 
 #[test]
