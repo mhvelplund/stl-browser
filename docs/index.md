@@ -144,8 +144,10 @@ Tag keys use real paths so a tag means the same thing in both views and survives
 - unrar can't write to a temp file that is still open. Close the handle first (`NamedTempFile::into_temp_path`), or
   nested archives inside RARs silently fail.
 - **App icons** live in `app/src-tauri/icons` and are generated from one square PNG with
-  `npm --prefix app run tauri icon <source.png> -o app/src-tauri/icons` (delete the `android/`, `ios/` and `64x64.png`
-  it also writes; only Windows and macOS ship). `app/static/favicon.png` is a copy of `128x128.png`.
+  `npm --prefix app run tauri icon <source.png>`. It writes to the `icons` folder next to `tauri.conf.json` by default;
+  the script runs in `app/`, so give the source as an absolute path (a relative one resolves against `app/`). Delete
+  the `android/`, `ios/` and `64x64.png` it also writes; only Windows and macOS ship. `app/static/favicon.png` is a
+  copy of `128x128.png`.
 - Editing `app/src-tauri/Cargo.toml` while `tauri dev` runs starts a rebuild that fails, because `app.exe` is locked.
 - Shell heredocs in this environment mangle backslashes, and shell quoting breaks on text with an apostrophe. Write
   source files with an editor.
