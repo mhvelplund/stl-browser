@@ -1,13 +1,39 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dotKinds, flagOp, groupByKind, KIND_LABEL, mergeTags, removalAction, supportedState, withoutFlags } from "./tags.ts";
+import { dotKinds, dotLabel, flagOp, groupByKind, KIND_LABEL, mergeTags, removalAction, supportedState, withoutFlags } from "./tags.ts";
 
 const t = (kind: any, name: string, byUser = false) => ({ kind, name, byUser });
 
 test("dot kinds are distinct and in kind order", () => {
   const tags = [t("creator", "acme"), t("user", "b"), t("user", "a"), t("support", "supported")];
-  assert.deepEqual(dotKinds(tags), ["user", "support", "creator"]);
-  assert.deepEqual(dotKinds([]), []);
+  assert.deepEqual(
+    dotKinds(tags, []),
+    [
+      { kind: "user", inherited: false },
+      { kind: "support", inherited: false },
+      { kind: "creator", inherited: false },
+    ],
+  );
+  assert.deepEqual(dotKinds([], []), []);
+});
+
+test("a kind only inherited gets a dotted dot, an own tag of the kind makes it solid", () => {
+  assert.deepEqual(dotKinds([], [t("creator", "acme"), t("user", "wip")]), [
+    { kind: "user", inherited: true },
+    { kind: "creator", inherited: true },
+  ]);
+  // one dot per kind: own wins over inherited, whatever the names
+  assert.deepEqual(dotKinds([t("user", "a")], [t("user", "b"), t("edition", "5e")]), [
+    { kind: "user", inherited: false },
+    { kind: "edition", inherited: true },
+  ]);
+  assert.deepEqual(dotKinds([t("support", "supported")], [t("support", "supported", true)]), [{ kind: "support", inherited: false }]);
+});
+
+test("the dots label names inherited tags as such", () => {
+  assert.equal(dotLabel([t("user", "a")], []), "Tag: a");
+  assert.equal(dotLabel([t("user", "a")], [t("creator", "acme")]), "Tag: a, Creator: acme (from a folder above)");
+  assert.equal(dotLabel([], []), "");
 });
 
 test("group by kind sorts the names inside a kind", () => {

@@ -26,8 +26,10 @@ export type Item = {
   pics: Thumb[];
   /** The saved (or default) slot in `[composite?, ...pics]`. */
   slot: number;
-  /** The item's own tags (inherited ones count in search only). */
+  /** The item's own tags as visible under its ancestors (a user-set value above masks generated ones of its kind). */
   tags: Tag[];
+  /** What it inherits from the folders above, minus what it has itself (same kind and name). */
+  inherited: Tag[];
 };
 
 export type Thumb = { entryId: number; key: string };

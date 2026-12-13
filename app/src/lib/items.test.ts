@@ -19,6 +19,7 @@ const base: Item = {
   pics: [],
   slot: 0,
   tags: [],
+  inherited: [],
 };
 
 test("subtitles", () => {

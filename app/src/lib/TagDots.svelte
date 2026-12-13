@@ -1,13 +1,25 @@
 <script lang="ts">
   import type { Tag } from "./api";
   import TagPill from "./TagPill.svelte";
-  import { dotKinds, groupByKind, KIND_LABEL } from "./tags";
+  import { dotKinds, dotLabel, groupByKind, KIND_LABEL } from "./tags";
 
-  let { tags, inline = false }: { tags: Tag[]; /** In a row, not over a tile's art. */ inline?: boolean } = $props();
+  let {
+    tags,
+    inherited = [],
+    inline = false,
+  }: {
+    /** The item's own tags: their kinds get solid dots. */
+    tags: Tag[];
+    /** Tags from folders above: a kind only they have gets a dotted dot. */
+    inherited?: Tag[];
+    /** In a row, not over a tile's art. */
+    inline?: boolean;
+  } = $props();
 
-  const kinds = $derived(dotKinds(tags));
+  const dots = $derived(dotKinds(tags, inherited));
   const groups = $derived(groupByKind(tags));
-  const label = $derived(tags.map((t) => KIND_LABEL[t.kind] + ": " + t.name).join(", "));
+  const inheritedGroups = $derived(groupByKind(inherited));
+  const label = $derived(dotLabel(tags, inherited));
 
   const GAP = 8;
   let host = $state<HTMLElement | null>(null);
@@ -52,7 +64,7 @@
   });
 </script>
 
-{#if kinds.length}
+{#if dots.length}
   <span
     class="dots"
     class:inline
@@ -63,7 +75,7 @@
     onpointerenter={show}
     onpointerleave={hide}
   >
-    {#each kinds as k (k)}<span class="dot {k}"></span>{/each}
+    {#each dots as d (d.kind)}<span class="dot {d.kind}" class:inherited={d.inherited}></span>{/each}
   </span>
   {#if open}
     <!-- an empty title stops the tile's path tooltip from showing over the popover -->
@@ -72,6 +84,12 @@
         <span class="group">
           <span class="label">{KIND_LABEL[kind]}</span>
           <span class="pills">{#each ts as t (t.name)}<TagPill tag={t} />{/each}</span>
+        </span>
+      {/each}
+      {#each inheritedGroups as [kind, ts] (kind)}
+        <span class="group">
+          <span class="label">{KIND_LABEL[kind]} · from above</span>
+          <span class="pills">{#each ts as t (t.name)}<TagPill tag={t} inherited />{/each}</span>
         </span>
       {/each}
     </span>
@@ -111,6 +129,29 @@
   }
   .dot.edition {
     background: var(--tag-edition);
+  }
+  /* inherited only: a dotted ring in the kind's colour round a faint fill, the same 8px */
+  .dot.inherited {
+    box-sizing: border-box;
+    border: 1px dotted currentColor;
+    box-shadow: none;
+    background: transparent;
+  }
+  .dot.inherited.user {
+    color: var(--tag-user);
+    background: color-mix(in srgb, var(--tag-user) 30%, transparent);
+  }
+  .dot.inherited.support {
+    color: var(--tag-support);
+    background: color-mix(in srgb, var(--tag-support) 30%, transparent);
+  }
+  .dot.inherited.creator {
+    color: var(--tag-creator);
+    background: color-mix(in srgb, var(--tag-creator) 30%, transparent);
+  }
+  .dot.inherited.edition {
+    color: var(--tag-edition);
+    background: color-mix(in srgb, var(--tag-edition) 30%, transparent);
   }
   .pop {
     position: fixed;

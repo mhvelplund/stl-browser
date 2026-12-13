@@ -80,6 +80,9 @@ pub struct Hit {
     pub parent: Vec<String>,
     /// Char ranges into the node's `name`; empty when they can't be mapped there.
     pub marks: Vec<(usize, usize)>,
+    /// What the hit inherits: the scope's start plus the tags of every folder from there to its
+    /// parent (the parent's own tags included).
+    pub inherited: Inherited,
 }
 
 /// The tags a node inherits from its ancestors, and the kinds a user-set tag overrode (which
@@ -104,6 +107,39 @@ impl Inherited {
         next.tags.extend(self.visible(own).cloned());
         next.overridden.extend(set);
         next
+    }
+
+    /// Everything inherited, sorted by (kind, name).
+    pub fn tags(&self) -> Vec<Tag> {
+        let mut all: Vec<Tag> = self.tags.iter().cloned().collect();
+        all.sort();
+        all
+    }
+
+    /// `own` without the generated tags of a kind a user-set value above overrode: what the
+    /// node shows as its own under these ancestors.
+    pub fn visible_own(&self, own: &[Tag]) -> Vec<Tag> {
+        self.visible(own).cloned().collect()
+    }
+
+    /// `(visible own tags, inherited tags the node doesn't already have)` for a node with these
+    /// own (effective) tags under the ancestors this was built from. A tag counts as already had
+    /// when `own` holds the same (kind, name); both lists are sorted by (kind, name).
+    pub fn split(&self, own: &[Tag]) -> (Vec<Tag>, Vec<Tag>) {
+        let mut visible = self.visible_own(own);
+        visible.sort();
+        let mut extra: Vec<Tag> = Vec::new();
+        for t in self.tags() {
+            if visible.iter().any(|v| v.kind == t.kind && v.name == t.name) {
+                continue;
+            }
+            // the same (kind, name) both user-set and generated above: show the user-set one
+            match extra.last_mut() {
+                Some(last) if last.kind == t.kind && last.name == t.name => last.by_user |= t.by_user,
+                _ => extra.push(t),
+            }
+        }
+        (visible, extra)
     }
 
     /// Whether `own` plus what was inherited covers every term. Flags are searched with their
@@ -228,11 +264,48 @@ pub fn search(
     let mut path = root_path.to_vec();
     let sub = RefCell::new(if tags.flags.iter().any(|f| !f.1) { vec![None; t.nodes.len()] } else { Vec::new() });
     let ctx = Ctx { m, field, keep, tags, limit, sub };
-    let truncated = walk(t, root, &mut path, &ctx, &tags.start, &mut hits);
+    let truncated = walk(t, root, &mut path, &ctx, &mut Chain::default(), &mut hits);
     (hits, truncated)
 }
 
-fn walk(t: &Tree, id: NodeId, path: &mut Vec<String>, cx: &Ctx, inh: &Inherited, hits: &mut Vec<Hit>) -> bool {
+/// The folders from the scope down to the one being walked, with what each adds to the
+/// inherited set, filled in on demand: without tag terms no node needs it, only a hit does,
+/// and the folders above the next hit usually served the last one too.
+#[derive(Default)]
+struct Chain {
+    ids: Vec<NodeId>,
+    /// `inh[i]`: the set after `ids[i]`; never longer than `ids`.
+    inh: Vec<Inherited>,
+}
+
+impl Chain {
+    /// What the walked folder's children inherit.
+    fn current<'a>(&'a mut self, cx: &'a Ctx) -> &'a Inherited {
+        while self.inh.len() < self.ids.len() {
+            let next = self.inh.last().unwrap_or(&cx.tags.start).push(&(cx.tags.own)(self.ids[self.inh.len()]));
+            self.inh.push(next);
+        }
+        self.inh.last().unwrap_or(&cx.tags.start)
+    }
+
+    /// Step into `id`; `own` are its tags when the caller has them already.
+    fn enter(&mut self, cx: &Ctx, id: NodeId, own: Option<&[Tag]>) {
+        if let Some(own) = own {
+            let next = self.current(cx).push(own);
+            self.ids.push(id);
+            self.inh.push(next);
+        } else {
+            self.ids.push(id);
+        }
+    }
+
+    fn leave(&mut self) {
+        self.ids.pop();
+        self.inh.truncate(self.ids.len());
+    }
+}
+
+fn walk(t: &Tree, id: NodeId, path: &mut Vec<String>, cx: &Ctx, chain: &mut Chain, hits: &mut Vec<Hit>) -> bool {
     for &c in &t.nodes[id].children {
         let n = &t.nodes[c];
         if !(cx.keep)(n) {
@@ -241,7 +314,10 @@ fn walk(t: &Tree, id: NodeId, path: &mut Vec<String>, cx: &Ctx, inh: &Inherited,
         // without tag terms nothing reads the tags, so skip the (costly) lookup
         let by_tags = !cx.tags.terms.is_empty() || !cx.tags.flags.is_empty();
         let own = if by_tags { (cx.tags.own)(c) } else { Vec::new() };
-        let covered = !by_tags || (inh.covers(&own, cx.tags.terms) && cx.flags_pass(t, c, &own, inh));
+        let covered = !by_tags || {
+            let inh = chain.current(cx);
+            inh.covers(&own, cx.tags.terms) && cx.flags_pass(t, c, &own, inh)
+        };
         let mut marks = None;
         match cx.m {
             Some(m) => {
@@ -265,7 +341,7 @@ fn walk(t: &Tree, id: NodeId, path: &mut Vec<String>, cx: &Ctx, inh: &Inherited,
                 let lower = n.label.to_lowercase();
                 n.name.starts_with(&lower) && lower.chars().count() == n.label.chars().count()
             };
-            hits.push(Hit { id: c, parent: path.clone(), marks: if fits { marks } else { vec![] } });
+            hits.push(Hit { id: c, parent: path.clone(), marks: if fits { marks } else { vec![] }, inherited: chain.current(cx).clone() });
             if cx.m.is_none() {
                 continue;
             }
@@ -274,7 +350,9 @@ fn walk(t: &Tree, id: NodeId, path: &mut Vec<String>, cx: &Ctx, inh: &Inherited,
             continue;
         }
         path.push(n.name.clone());
-        let full = if by_tags { walk(t, c, path, cx, &inh.push(&own), hits) } else { walk(t, c, path, cx, inh, hits) };
+        chain.enter(cx, c, by_tags.then_some(own.as_slice()));
+        let full = walk(t, c, path, cx, chain, hits);
+        chain.leave();
         path.pop();
         if full {
             return true;

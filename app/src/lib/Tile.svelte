@@ -105,7 +105,7 @@
       <TileArt slot={all[slot] ?? null} {urls} {extras} kind={item.kind} fileKind={item.fileKind} {hover} />
       {#if badge}<span class="badge">{badge}</span>{/if}
       {#if all.length > 1}<span class="count">{slot + 1} / {all.length}</span>{/if}
-      <TagDots tags={item.tags} />
+      <TagDots tags={item.tags} inherited={item.inherited} />
     </span>
     <span class="name">{#if marks}{#each runs(item.name, marks) as r, i (i)}{#if r.hit}<mark>{r.text}</mark>{:else}{r.text}{/if}{/each}{:else}{item.name}{/if}</span>
     <span class="sub">{caption ?? subtitle(item, view)}</span>

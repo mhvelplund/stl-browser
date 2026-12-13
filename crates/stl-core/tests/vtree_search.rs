@@ -216,7 +216,7 @@ fn no_matcher_and_no_terms_gives_nothing() {
 }
 
 #[test]
-fn own_is_never_read_without_tag_terms() {
+fn own_is_read_only_for_the_folders_above_hits_without_tag_terms() {
     let fx = tagged();
     let calls = std::cell::Cell::new(0);
     let own = |id: NodeId| {
@@ -227,6 +227,11 @@ fn own_is_never_read_without_tag_terms() {
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     let (hits, _) = search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100);
     assert_eq!(ids(&hits), [fx.arm, fx.other_arm]);
+    // vol, legion, warrior and other once each; the files and the shared `vol` aren't read again
+    assert_eq!(calls.get(), 4);
+    calls.set(0);
+    let m = Matcher::new("zzz", Mode::Word, false).unwrap();
+    assert!(search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100).0.is_empty());
     assert_eq!(calls.get(), 0);
 }
 
@@ -365,4 +370,101 @@ fn tag_terms_skip_the_flag_kind() {
     let want = terms(&["supported"]);
     let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
     assert!(search(&fx.t, 0, &[], None, Field::Name, &|_| true, &filter, 100).0.is_empty());
+}
+
+// ---- the inherited read side (dots for tags from folders above) ----
+
+fn names(tags: &[Tag]) -> Vec<(TagKind, &str, bool)> {
+    tags.iter().map(|t| (t.kind, t.name.as_str(), t.by_user)).collect()
+}
+
+#[test]
+fn split_with_nothing_inherited_keeps_own() {
+    let own = vec![tag(TagKind::User, "wip", true)];
+    let (vis, extra) = Inherited::default().split(&own);
+    assert_eq!(vis, own);
+    assert!(extra.is_empty());
+    assert!(Inherited::default().tags().is_empty());
+}
+
+#[test]
+fn split_lists_what_comes_from_above_sorted() {
+    let above = Inherited::default().push(&[tag(TagKind::Creator, "acme", true), tag(TagKind::User, "tinmen", true)]);
+    assert_eq!(names(&above.tags()), [(TagKind::User, "tinmen", true), (TagKind::Creator, "acme", true)]);
+    let (vis, extra) = above.split(&[]);
+    assert!(vis.is_empty());
+    assert_eq!(names(&extra), [(TagKind::User, "tinmen", true), (TagKind::Creator, "acme", true)]);
+}
+
+#[test]
+fn split_drops_inherited_tags_the_item_already_has() {
+    let above = Inherited::default().push(&[tag(TagKind::User, "tinmen", true), tag(TagKind::User, "wip", true)]);
+    // the same (kind, name) generated or user-set: own wins whatever `by_user` says
+    let own = vec![tag(TagKind::User, "tinmen", true)];
+    let (vis, extra) = above.split(&own);
+    assert_eq!(vis, own);
+    assert_eq!(names(&extra), [(TagKind::User, "wip", true)]);
+}
+
+#[test]
+fn split_masks_generated_own_under_a_user_set_value() {
+    let above = Inherited::default().push(&[tag(TagKind::Creator, "zed", true)]);
+    let own = vec![tag(TagKind::Creator, "acme", false), tag(TagKind::User, "wip", true)];
+    let (vis, extra) = above.split(&own);
+    assert_eq!(names(&vis), [(TagKind::User, "wip", true)]);
+    assert_eq!(names(&extra), [(TagKind::Creator, "zed", true)]);
+    assert_eq!(above.visible_own(&own), vis);
+    // a user-set value of the same kind below stays visible, and replaces nothing above it
+    let own = vec![tag(TagKind::Creator, "acme", true)];
+    let (vis, extra) = above.split(&own);
+    assert_eq!(vis, own);
+    assert_eq!(names(&extra), [(TagKind::Creator, "zed", true)]);
+}
+
+#[test]
+fn split_drops_generated_inherited_masked_by_a_user_value_further_down() {
+    let above = Inherited::default().push(&[tag(TagKind::Creator, "acme", false)]).push(&[tag(TagKind::Creator, "zed", true)]);
+    assert_eq!(names(&above.tags()), [(TagKind::Creator, "zed", true)]);
+}
+
+#[test]
+fn split_flags_are_never_overridden() {
+    let flag = tag(TagKind::Support, "supported", false);
+    let above = Inherited::default().push(&[tag(TagKind::Support, "supported", true)]);
+    // a generated flag below a user-set one is the same tag: deduped, not masked
+    let (vis, extra) = above.split(std::slice::from_ref(&flag));
+    assert_eq!(vis, [flag.clone()]);
+    assert!(extra.is_empty());
+    // with only the flag above, it is the inherited one
+    let (vis, extra) = above.split(&[]);
+    assert!(vis.is_empty());
+    assert_eq!(names(&extra), [(TagKind::Support, "supported", true)]);
+}
+
+#[test]
+fn hits_carry_the_inherited_set_of_their_parent() {
+    let fx = tagged();
+    let own = own_of(&fx.t);
+    let m = Matcher::new("arm", Mode::Word, false).unwrap();
+    // no tag terms: the walk still carries what each hit inherits
+    let (hits, _) = search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &none_with(&own), 100);
+    assert_eq!(ids(&hits), [fx.arm, fx.other_arm]);
+    assert_eq!(names(&hits[0].inherited.tags()), [(TagKind::User, "tinmen", true)]);
+    assert!(hits[1].inherited.tags().is_empty());
+    // with tag terms too
+    let want = terms(&["tinmen"]);
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
+    let (hits, _) = search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100);
+    assert_eq!(ids(&hits), [fx.arm]);
+    assert_eq!(names(&hits[0].inherited.tags()), [(TagKind::User, "tinmen", true)]);
+    // a hit's own tags are not in its set, and a scope's start is
+    let scope = segs(&["vol", "legion"]);
+    let filter = TagFilter { flags: &[], terms: &[], own: &own, start: Inherited::along(&fx.t, &scope, &own) };
+    let (hits, _) = search(&fx.t, fx.legion, &scope, Some(&m), Field::Name, &|_| true, &filter, 100);
+    assert_eq!(ids(&hits), [fx.arm]);
+    assert_eq!(names(&hits[0].inherited.tags()), [(TagKind::User, "tinmen", true)]);
+}
+
+fn none_with<'a>(own: &'a dyn Fn(NodeId) -> Vec<Tag>) -> TagFilter<'a> {
+    TagFilter { flags: &[], terms: &[], own, start: Inherited::default() }
 }

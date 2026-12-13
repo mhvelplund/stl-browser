@@ -22,6 +22,7 @@ function item(o: Partial<Item>): Item {
     pics: [],
     slot: 0,
     tags: [],
+    inherited: [],
     ...o,
   };
 }
