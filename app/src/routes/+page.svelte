@@ -56,6 +56,8 @@
   let extracting = $state<ExtractProgress | null>(null);
   /** A result to show in the status bar until the next selection. */
   let notice = $state("");
+  /** The Reveal menu entry's text; the backend knows the OS. */
+  let revealLabel = $state("Reveal in File System");
   let visible = { first: 0, last: 0 };
   /** The search bar: open, its query and toggles, the folder it searches and what it found. */
   let searching = $state(false);
@@ -299,6 +301,15 @@
     }
   }
 
+  /** Show the item in the OS file manager; failures land in the notice. */
+  async function revealInManager(name: string, path: string[]) {
+    try {
+      await api.reveal(view, path, name);
+    } catch (e) {
+      notice = `Could not reveal: ${e}`;
+    }
+  }
+
   /** Moving through the folders closes search first. */
   const leaveSearch = () => searching && closeSearch();
   function goUp() {
@@ -463,7 +474,7 @@
     tagsChanged();
   }
 
-  /** The right-click menu of a tile, or of a search hit (which offers only Open and Extract).
+  /** The right-click menu of a tile, or of a search hit (which offers Open, Extract, Reveal and Hide).
    * On a selection of several, only Extract to… (of them all). */
   function showMenu(item: Item | Hit, x: number, y: number) {
     const entries: Entry[] = [];
@@ -481,6 +492,7 @@
     }
     if (item.kind !== "locked") entries.push({ label: "Open", action: () => (hit ? launchHit(hit) : openItem(item as Item)) });
     if (item.kind !== "locked") entries.push({ label: "Extract to…", action: () => extract(targets) });
+    entries.push({ label: revealLabel, action: () => revealInManager(item.name, hit ? hit.parent : nav.path) });
     const h = hideEntry([item]);
     if (hit) {
       if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
@@ -590,6 +602,7 @@
       if (status?.indexing && !run.busy) apply({ type: "start", hint: "Indexing…" });
       else if (status?.configWarning) run = { ...run, hint: status.configWarning };
     });
+    api.revealMenuLabel().then((l) => (revealLabel = l)).catch(() => {});
     load(nav);
     return () => unlisten.forEach((u) => u.then((f) => f()));
   });

@@ -275,6 +275,30 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
   an archive (`export.rs` `openable`).
 - Opening is refused during an index run. A second double-click while a file is still being extracted is ignored.
 
+## Reveal in Explorer / Finder / File System
+
+Right-click → **Reveal in Explorer** (Windows), **Reveal in Finder** (macOS) or **Reveal in File System** (other
+targets; the text comes from `reveal_menu_label`, not the user agent) opens the OS file manager on the folder that holds
+the item, with the item selected (`reveal.rs`, command `reveal`).
+
+- **Which items:** one tile or search hit; not offered on a multi-selection. Locked archives are included (the archive
+  is on disk). Models-view nodes (model, group, variant, part, images, docs) use their real path, the common folder of
+  what they hold, like files and folders do. The command looks the node up by view, folder path and name (like
+  `open_file`), so a stale name is an error ("Could not reveal: …" in the status bar). It works during an index run,
+  from the old views.
+- **Several real paths:** a merged folder with several real paths opens one window per real path. Paths that lead to the
+  same place are opened once (case-insensitive).
+- **Windows:** `reveal_candidates` turns a real path (`D:\x\Pack.rar!Inner/model.zip!folder/body.stl`) into shell
+  paths, deepest first: every `!` and `/` after the disk part becomes `\` (`…\Pack.rar\Inner\model.zip\folder\body.stl`),
+  then cut back one archive level at a time down to the archive on disk. A `!` only counts as an archive boundary after an
+  archive name (as in `disk_part`); a trailing `/` or `!` of a folder is ignored. Each candidate goes through
+  `SHParseDisplayName` and `SHOpenFolderAndSelectItems` (selecting the item in its parent); the first the shell accepts
+  wins. (`tauri_plugin_opener::reveal_item_in_dir` canonicalizes paths, so it can't go inside a zip.) Explorer browses
+  zips; a file or folder inside a zip is revealed in place, a member of an archive nested in a zip falls back to the
+  nested archive selected in its folder. Each window runs on its own thread with COM initialised (apartment-threaded).
+- **macOS and other targets:** the file or archive on disk is revealed with `tauri_plugin_opener::reveal_item_in_dir`;
+  Finder and other file managers can't browse into archives. One window per distinct file on disk.
+
 ## Search
 
 - **Scope:** the folder open when the search bar opened, and everything below it, never the folder itself. If the
@@ -485,7 +509,7 @@ tags the user removed; see [Tags](#kinds).)
 - **Lifetime:** navigation, a view switch and a new query, scope or mode clear the selection. The refresh after a tag
   edit or an index run keeps it, minus items that are gone (`prune`).
 - **Single-item behaviour stays as it is:** plain click, double-click open, the 6 px drag, carousel arrows,
-  right-click, and the one-item tag panel. Open, Rescan and Use as folder thumbnail are single-item only.
+  right-click, and the one-item tag panel. Open, Reveal, Rescan and Use as folder thumbnail are single-item only.
 
 ### Bulk tags
 
