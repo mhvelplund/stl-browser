@@ -7,6 +7,10 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 
 ## Layout
 
+- **Window title**: `STL Browser <version>` (e.g. `STL Browser 1.6.0`), set at startup from the build's version
+  (`commands::window_title()`). It is what the Windows taskbar shows (hover tooltip and preview, and the button label
+  when buttons aren't combined) and what the macOS Window menu and Mission Control show. Until setup runs, the window
+  has `tauri.conf.json`'s plain `STL Browser`; the page's own `<title>` (`app.html`) is also `STL Browser`.
 - **Toolbar** (`Toolbar.svelte`): Back, Up, breadcrumbs (starting at "Library"), and icon buttons.
   - **The view toggle** is one button showing the view it switches *to*: a wireframe box (Models) in the Files view, or
     a page with three lines (Files) in the Models view. Its hover text is "Switch to Models?" / "Switch to Files?".
@@ -183,6 +187,7 @@ The search bar's mode, case and open state are not remembered.
 
 Some strings are pinned by tests or by the design, so change them with care:
 
+- the window title `STL Browser <version>`;
 - the panel title `N items`, the checkbox "Hidden" (hidden items) and the section heading "Removed tags" (hidden tags);
 - the Show hidden hover texts "Show hidden items" / "Hide hidden items", and the notes "N hidden files left out of the
   drag (Show hidden is off)" and "· N hidden files left out (Show hidden is off)" after an extraction;

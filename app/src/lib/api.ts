@@ -157,6 +157,12 @@ export const infoCache = createInfoCache(folderInfo);
 /** A tag or hide edit may change the info boxes: forget their answers once it is done (also when it failed part-way). */
 const edited = <T>(p: Promise<T>): Promise<T> => p.finally(() => infoCache.invalidate());
 
+/** Where the app keeps its data, and which build is running. */
+export type AppInfo = { appDir: string; dbPath: string; schemaVersion: number; version: string };
+export const appInfo = () => invoke<AppInfo>("app_info");
+/** The running app's version (the one in the window title). */
+export const appVersion = () => invoke<string>("app_version");
+
 export const status = () => invoke<Status>("status");
 export const addFolder = (path: string) => invoke<RootInfo>("add_folder", { path });
 /** Rescan the folder at `path` (everything at the library root). */

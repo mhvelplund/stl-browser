@@ -15,12 +15,31 @@ use crate::indexer::{self, BUSY};
 use crate::state::{AppState, IndexGuard};
 use crate::thumbs::ThumbReady;
 
+/// The running app's version: the crate version, which commitizen keeps equal to `tauri.conf.json`'s.
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+/// The main window's title, `STL Browser <version>` (what the taskbar and the macOS Window menu show).
+pub fn window_title() -> String {
+    format!("STL Browser {}", app_version())
+}
+
+/// The `app_version` command; a module of its own so it can share the accessor's name.
+pub mod version {
+    #[tauri::command]
+    pub fn app_version() -> String {
+        super::app_version().to_string()
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     pub app_dir: String,
     pub db_path: String,
     pub schema_version: i32,
+    pub version: String,
 }
 
 pub fn app_info_impl(state: &AppState) -> Result<AppInfo, String> {
@@ -32,6 +51,7 @@ pub fn app_info_impl(state: &AppState) -> Result<AppInfo, String> {
         app_dir: state.app_dir.display().to_string(),
         db_path: state.db_path().display().to_string(),
         schema_version,
+        version: app_version().to_string(),
     })
 }
 
@@ -589,5 +609,25 @@ mod tests {
         let info = app_info_impl(&state).unwrap();
         assert_eq!(info.schema_version, stl_index::db::SCHEMA_VERSION);
         assert!(info.db_path.ends_with("index.db"), "{}", info.db_path);
+        assert_eq!(info.version, app_version());
+    }
+
+    /// The `version` that commitizen writes to `tauri.conf.json`.
+    fn conf_version() -> String {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        conf["version"].as_str().expect("tauri.conf.json has a version").to_string()
+    }
+
+    #[test]
+    fn app_version_matches_tauri_conf() {
+        let v = app_version();
+        assert!(!v.is_empty());
+        assert_eq!(v.split('.').count(), 3, "{v}");
+        assert_eq!(v, conf_version());
+    }
+
+    #[test]
+    fn window_title_names_the_version() {
+        assert_eq!(window_title(), format!("STL Browser {}", app_version()));
     }
 }
