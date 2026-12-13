@@ -1,3 +1,16 @@
+## v1.5.0 (2026-12-13)
+
+### Feat
+
+- hide files and folders, with a toggle to show hidden items
+- show dotted dots for tags inherited from folders above
+- make supported a toggle searchable with supported:yes|no
+- drop the scale tag kind
+
+### Fix
+
+- render hidden: search hits with hidden-aware counts
+
 ## v1.4.4 (2026-12-02)
 
 ### Fix
