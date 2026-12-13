@@ -17,13 +17,13 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   - **Add folder** opens the dialog plugin's folder picker.
   - Add and Rescan are disabled while an index run is busy.
 - **Search bar** (`SearchBar.svelte`), under the toolbar while search is open:
-  - the field, focused when the bar opens, with the placeholder "Search names, tag:name";
+  - the field, focused when the bar opens, with the placeholder "Search names, tag:name, supported:yes";
   - Free / Word / Regexp as a segmented control;
   - Aa (case), shown in the Files view only;
   - the scope ("in Library", "in coll › orc");
   - an error slot (bad regexp) and the truncation note;
   - the list/tile toggle;
-  - the `tag:` completion list.
+  - the `tag:` and `supported:` completion list (`supported:` offers `yes` and `no`).
 
   Esc closes it, and clicking the glass again closes it too.
 - **Title row:** the folder name (or "Library") and `folderSummary` counts.
@@ -67,7 +67,12 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   tinted and never open.
 - **`TagDots`:** 8 px dots, one per tag kind, in the lower-right of the art (so the row height doesn't change), and at
   the end of a result row. Hovering shows a popover of `TagPill`s grouped by kind. A user-set pill of a generated kind
-  has a ✎ mark.
+  has a ✎ mark. The yellow dot and pill are labelled "Supported".
+- **`TagPanel` Supported toggle:** a checkbox above the tags, not a pill and not in the tag-kind menu. For one item it
+  is checked when the item's own tags have the flag; unchecked with "via `<folder>`" when only a folder above has it
+  (toggling still edits the item itself). Over a selection it is checked when all editable items have it,
+  indeterminate when some do, and a click sets it on for all unless it is on for all. Disabled for an item that shares
+  a folder with its owner. The flag is left out of the pill and "Hidden" lists.
 
 ## Input
 
@@ -93,8 +98,8 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `spin.ts` | The turntable strip's url for a mesh still, frame count and hover delay |
 | `dragstart.ts` | The 6 px drag threshold |
 | `search.ts` | Highlight runs from char marks (`Array.from`), the relative "where" path, the scope label |
-| `tags.ts` | Kind order and labels, dot kinds, grouping, `removalAction`, `mergeTags` for a selection |
-| `tagcomplete.ts` | `tag:` completion: the term under the caret, matching names, replacement |
+| `tags.ts` | Kind order and labels, dot kinds, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`) |
+| `tagcomplete.ts` | `tag:` and `supported:` completion: the term under the caret, matching names or `yes`/`no`, replacement |
 | `selection.ts`, `band.ts`, `bandgesture.ts` | Selection model, rubber-band geometry, the band gesture with auto-scroll |
 
 Keep logic out of the `.svelte` files where it can be tested here. Tests import with a `.ts` extension

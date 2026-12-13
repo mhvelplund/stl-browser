@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 8;
 
 const V1: &str = "
 CREATE TABLE roots(
@@ -83,9 +83,28 @@ DELETE FROM tags WHERE kind = 'scale';
 DELETE FROM hidden_tags WHERE kind = 'scale';
 ";
 
+/// v8: Supported is a flag instead of a value. A user-set `unsupported` becomes a hide of the
+/// generated `supported`; `lychee` and `chitubox` become the user-set `supported`; the old names
+/// and their hides are dropped.
+const V8: &str = "
+INSERT OR IGNORE INTO hidden_tags(tag_key, kind, name)
+    SELECT nt.tag_key, 'support', 'supported' FROM node_tags nt JOIN tags t ON t.id = nt.tag_id
+    WHERE t.kind = 'support' AND t.name = 'unsupported';
+INSERT OR IGNORE INTO tags(kind, name)
+    SELECT 'support', 'supported' WHERE EXISTS (SELECT 1 FROM tags WHERE kind = 'support' AND name IN ('lychee', 'chitubox'));
+INSERT OR IGNORE INTO node_tags(tag_key, tag_id)
+    SELECT nt.tag_key, (SELECT id FROM tags WHERE kind = 'support' AND name = 'supported')
+    FROM node_tags nt JOIN tags t ON t.id = nt.tag_id
+    WHERE t.kind = 'support' AND t.name IN ('lychee', 'chitubox');
+DELETE FROM node_tags WHERE tag_id IN (SELECT id FROM tags WHERE kind = 'support' AND name != 'supported');
+DELETE FROM tags WHERE kind = 'support' AND name != 'supported';
+DELETE FROM hidden_tags WHERE kind = 'support' AND name != 'supported';
+DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM node_tags);
+";
+
 /// Migration steps; `MIGRATIONS[i]` takes the schema from version `i` to `i + 1`. Public so the
 /// upgrade tests can build an older schema.
-pub const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [V1, V2, V3, V4, V5, V6, V7];
+pub const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [V1, V2, V3, V4, V5, V6, V7, V8];
 
 /// Open (creating if needed) the index DB and bring its schema up to date.
 pub fn open(path: &Path) -> Result<Connection> {

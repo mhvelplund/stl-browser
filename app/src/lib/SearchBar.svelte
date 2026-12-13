@@ -3,7 +3,7 @@
   import * as api from "./api";
   import type { SearchMode, Tag } from "./api";
   import { scopeLabel } from "./search";
-  import { applyCompletion, matchTags, tagTermAt } from "./tagcomplete";
+  import { applyCompletion, matchTerm, tagTermAt } from "./tagcomplete";
 
   let {
     query = $bindable(),
@@ -44,7 +44,7 @@
   let dismissed = $state(false);
 
   const term = $derived(tagTermAt(query, caret));
-  const matches = $derived(term ? matchTags(known, term.prefix) : []);
+  const matches = $derived(term ? matchTerm(known, term) : []);
   const open = $derived(!dismissed && matches.length > 0);
 
   async function loadKnown() {
@@ -123,7 +123,7 @@
       bind:this={input}
       bind:value={query}
       type="search"
-      placeholder="Search names, tag:name"
+      placeholder="Search names, tag:name, supported:yes"
       aria-label="Search names"
       spellcheck="false"
       role="combobox"
@@ -142,7 +142,7 @@
       onblur={() => (dismissed = true)}
     />
     {#if open}
-      <ul class="complete" id="tag-complete" role="listbox" aria-label="Tags" bind:this={list}>
+      <ul class="complete" id="tag-complete" role="listbox" aria-label={term?.kind === "supported" ? "Supported" : "Tags"} bind:this={list}>
         {#each matches as name, i (name)}
           {@const cut = term ? Math.min(term.prefix.length, name.length) : 0}
           <li

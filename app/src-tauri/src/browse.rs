@@ -544,14 +544,14 @@ pub fn search(
     let t = &vt.tree;
     let (id, used) = t.walk(path);
     let path = path[..used].to_vec();
-    // `tag:` terms are split off; a query without any keeps its text exactly
+    // `tag:` and `supported:` terms are split off; a query without any keeps its text exactly
     let parsed = parse_query(q.text);
-    let text = if parsed.tags.is_empty() && parsed.text.split_whitespace().eq(q.text.split_whitespace()) {
+    let text = if parsed.tags.is_empty() && parsed.flags.is_empty() && parsed.text.split_whitespace().eq(q.text.split_whitespace()) {
         q.text
     } else {
         parsed.text.as_str()
     };
-    if text.is_empty() && parsed.tags.is_empty() {
+    if text.is_empty() && parsed.tags.is_empty() && parsed.flags.is_empty() {
         return Ok(Found { path, hits: Vec::new(), truncated: false });
     }
     let mode = match mode {
@@ -565,7 +565,7 @@ pub fn search(
     };
     let m = if text.is_empty() { None } else { Some(Matcher::new(text, mode, case_sensitive)?) };
     let own = |id: NodeId| user.effective(&t.nodes[id]);
-    let filter = TagFilter { terms: &parsed.tags, own: &own, start: Inherited::along(t, &path, &own) };
+    let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: Inherited::along(t, &path, &own) };
     let (found, truncated) = vtree_search(t, id, &path, m.as_ref(), field, &|n| visible(shown, n), &filter, SEARCH_LIMIT);
     let hits = found
         .into_iter()
@@ -1216,16 +1216,60 @@ mod tests {
     }
 
     #[test]
-    fn edit_tags_remove_skips_an_overridden_generated_tag() {
-        // gob shows the user's `unsupported`, not its generated `supported`: × on a faded
-        // `supported` must leave gob alone
+    fn supported_toggles_on_and_off_a_plain_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        let orc = vec![tgt(&["vol", "coll"], "orc")];
+        assert_eq!(edit(&state, orc.clone(), EditOp::Fill, "support", "supported").changed, 1);
+        let n = &nodes_tags_impl(&state, View::Models, orc.clone()).unwrap()[0];
+        assert!(n.own.iter().any(|t| t.kind == "support" && t.name == "supported" && t.by_user), "{:?}", n.own);
+        // already on: nothing to do
+        assert_eq!(edit(&state, orc.clone(), EditOp::Fill, "support", "supported").changed, 0);
+        assert_eq!(edit(&state, orc.clone(), EditOp::Remove, "support", "supported").changed, 1);
+        let n = &nodes_tags_impl(&state, View::Models, orc.clone()).unwrap()[0];
+        assert!(!has(&n.own, "support", "supported") && n.hidden.is_empty(), "{:?}", n);
+        // already off: nothing to do
+        assert_eq!(edit(&state, orc, EditOp::Remove, "support", "supported").changed, 0);
+    }
+
+    #[test]
+    fn supported_off_then_on_again_on_a_generated_model() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let gob = with_gob(dir.path(), &state);
-        tag(&state, View::Models, &["vol", "coll"], "gob", "support", "unsupported");
+        assert_eq!(edit(&state, vec![gob.clone()], EditOp::Remove, "support", "supported").changed, 1);
         assert_eq!(edit(&state, vec![gob.clone()], EditOp::Remove, "support", "supported").changed, 0);
+        assert_eq!(edit(&state, vec![gob.clone()], EditOp::Fill, "support", "supported").changed, 1);
         let n = &nodes_tags_impl(&state, View::Models, vec![gob]).unwrap()[0];
-        assert!(n.hidden.is_empty(), "{:?}", n.hidden);
+        assert!(has(&n.own, "support", "supported") && n.hidden.is_empty(), "{:?}", n);
+    }
+
+    #[test]
+    fn supported_is_searchable_and_not_a_tag_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        with_gob(dir.path(), &state);
+        let run = |q: &str| -> Vec<String> {
+            hit_names(&find(&state, View::Models, &[], q, SearchMode::Word, false)).into_iter().map(String::from).collect()
+        };
+        assert_eq!(run("supported:yes"), ["gob"]);
+        let no = run("supported:no");
+        assert!(no.contains(&"orc".to_string()) && no.contains(&"elf".to_string()) && !no.contains(&"gob".to_string()), "{no:?}");
+        assert!(run("supported:yes supported:no").is_empty());
+        assert!(run("supported:").is_empty());
+        assert!(run("tag:supported").is_empty());
+        tag(&state, View::Models, &["vol", "coll"], "orc", "support", "supported");
+        assert_eq!(run("SUPPORTED:Yes"), ["gob", "orc"]);
+        assert_eq!(run("supported:yes orc.stl"), ["orc.stl"]); // inherited from the model
+        let all = crate::commands::all_tags_impl(&state).unwrap();
+        assert!(all.iter().all(|t| t.kind != "support"), "{all:?}");
+    }
+
+    #[test]
+    fn support_values_other_than_the_flag_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        assert!(edit_tags_impl(&state, View::Models, orc_elf(), EditOp::Add, "support".into(), "lychee".into()).is_err());
     }
 
     #[test]
