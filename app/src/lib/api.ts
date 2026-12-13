@@ -177,8 +177,11 @@ export type UpdateProgress = { received: number; total: number | null };
 export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
 /** Don't offer the version on offer again (a newer one still is). */
 export const skipUpdate = () => invoke<void>("skip_update");
-/** Download and start the installer, then quit (`"launched"`); or open the release page (`"page"`). */
-export const installUpdate = () => invoke<"launched" | "page">("install_update");
+/** Download and start the installer, then quit (`"launched"`); or open the release page (`"page"`);
+ * or nothing more after `cancelUpdate` (`"cancelled"`). */
+export const installUpdate = () => invoke<"launched" | "page" | "cancelled">("install_update");
+/** Stop the running Update now download; it leaves no file behind. */
+export const cancelUpdate = () => invoke<void>("cancel_update");
 export const onUpdateProgress = (cb: (p: UpdateProgress) => void): Promise<UnlistenFn> =>
   listen<UpdateProgress>("update-progress", (e) => cb(e.payload));
 

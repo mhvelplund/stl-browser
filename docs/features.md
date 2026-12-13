@@ -304,6 +304,14 @@ that Update now starts.
   setup runs, a DMG mounts in Finder), and the app quits. With no installer for this OS (other targets, or a release
   without the asset), or when the download or launch fails, the release page opens in the browser instead and the
   dialog closes with a note in the status bar.
+- **Download timeouts:** no total limit, so a slow link that keeps delivering finishes. A stalled one fails and falls
+  back to the release page: 15 s to resolve the host, 15 s to connect (TLS included), 30 s for the response headers,
+  and 30 s for any one read of the body (`ureq`'s `timeout_resolve`, `timeout_connect`, `timeout_recv_response`,
+  `timeout_per_read`).
+- **Cancel:** while downloading, Cancel or Escape calls `cancel_update`, which sets `AppState::cancel_update`, and the
+  dialog closes at once. The download checks the flag before each 64 KiB chunk, deletes its `.part` file and
+  `install_update` answers `"cancelled"`: nothing is launched and the release page isn't opened. A download that
+  finishes just as the user cancels is deleted, not run. Each Update now clears the flag first.
 
 ## Reveal in Explorer / Finder / File System
 

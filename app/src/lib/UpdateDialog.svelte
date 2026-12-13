@@ -1,6 +1,7 @@
 <script lang="ts">
   // The modal that offers a newer release: what changed since the running version, newest first,
-  // and Not now / Skip this version / Update now. Escape is Not now, except while downloading.
+  // and Not now / Skip this version / Update now. Escape is Not now; while downloading, Not now
+  // becomes Cancel, and it and Escape stop the download and close the dialog.
   import { onMount } from "svelte";
   import * as api from "./api.ts";
   import type { UpdateInfo, UpdateProgress } from "./api.ts";
@@ -31,23 +32,35 @@
     }
   }
 
+  let cancelled = false;
+
   async function update() {
     busy = true;
     error = "";
     progress = null;
     try {
-      // "launched" quits the app; "page" opened the release page in the browser
-      if ((await api.installUpdate()) === "page") onClose(`Opened the release page of version ${info.latest}`);
+      // "launched" quits the app; "page" opened the release page in the browser; "cancelled"
+      // follows a close() that already closed the dialog
+      if ((await api.installUpdate()) === "page" && !cancelled) onClose(`Opened the release page of version ${info.latest}`);
     } catch (e) {
-      error = `Could not update: ${e}`;
+      if (!cancelled) error = `Could not update: ${e}`;
     } finally {
       busy = false;
     }
   }
 
+  /** Not now, or Cancel while downloading: stop the download (it answers later) and close. */
+  function close() {
+    if (busy) {
+      cancelled = true;
+      api.cancelUpdate().catch((e) => console.error("cancel_update failed", e));
+    }
+    onClose();
+  }
+
   function cancel(e: Event) {
     e.preventDefault();
-    if (!busy) onClose();
+    close();
   }
 </script>
 
@@ -76,7 +89,7 @@
     <p class="muted">{progressText(progress)}</p>
   {/if}
   <div class="buttons">
-    <button type="button" disabled={busy} onclick={() => onClose()}>Not now</button>
+    <button type="button" onclick={close}>{busy ? "Cancel" : "Not now"}</button>
     <button type="button" disabled={busy} onclick={skip}>Skip this version</button>
     <button type="button" class="primary" disabled={busy} onclick={update}>Update now</button>
   </div>

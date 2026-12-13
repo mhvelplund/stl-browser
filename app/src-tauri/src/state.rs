@@ -54,6 +54,8 @@ pub struct AppState {
     pub check_for_updates: bool,
     /// The update the startup check offered, for Skip this version and Update now.
     pub update: Mutex<Option<UpdateInfo>>,
+    /// Set to stop the running Update now download; cleared when one starts.
+    pub cancel_update: AtomicBool,
 }
 
 /// Held by the one running index (or extraction); clears its busy flag when dropped (also on
@@ -86,6 +88,7 @@ impl AppState {
             config_warning: cfg.warning,
             check_for_updates: cfg.check_for_updates,
             update: Mutex::new(None),
+            cancel_update: AtomicBool::new(false),
         })
     }
 

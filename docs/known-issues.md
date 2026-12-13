@@ -55,7 +55,10 @@ when a review defers them.
 - **Only the newest 30 releases are read.** A user more than 30 releases behind sees only their notes.
 - **Not tried by hand yet:** the real GitHub request, a full download, the NSIS setup taking over from the running app,
   and the DMG opening. Tests cover everything around them with canned JSON.
-- **The installer download can't be cancelled**, and the temp copy in `stl-browser-update/` isn't cleaned up.
+- **The downloaded installer isn't cleaned up**: the copy in `stl-browser-update/` stays after it ran (a cancelled or
+  failed download leaves nothing).
+- **Cancel doesn't interrupt a blocked read**: the flag is checked between chunks, so on a stalled connection the
+  backend stops only when the 30 s read timeout fires (the dialog has closed already).
 - **Checking again needs a restart**; there is no "Check for updates" command.
 - **Navigation can be lost under rapid input.** `nav` only changes when a listing arrives, so two quick Backspaces go
   up one level, and an `index-done` reload that lands mid-navigation drops the click.

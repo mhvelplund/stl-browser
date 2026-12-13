@@ -68,9 +68,9 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   newer release ("Version X.Y.Z"), each with its note headings in plain words (`Feat` → "New", `Fix` → "Fixed",
   `BREAKING CHANGE` → "Breaking changes", others as they are) over bullet lists; a scope is bold before the text, and a
   release without notes says "No release notes". Buttons, right-aligned: **Not now**, **Skip this version**, and
-  **Update now** in the accent colour. While Update now downloads, every button is disabled, Escape does nothing, and
-  the line above the buttons shows "Downloading… 1.5 of 12.0 MB". Errors show there in `--error`. Escape is Not now
-  otherwise. Keys don't reach the page's shortcuts while it is open.
+  **Update now** in the accent colour. While Update now downloads, Not now reads **Cancel** (Skip this version and
+  Update now are disabled) and the line above the buttons shows "Downloading… 1.5 of 12.0 MB"; Cancel or Escape stops
+  the download and closes the dialog with no note. Errors show there in `--error`. Escape is Not now otherwise. Keys don't reach the page's shortcuts while it is open.
 
 ## Tiles
 
@@ -210,6 +210,6 @@ Some strings are pinned by tests or by the design, so change them with care:
 - `showing first 1000`;
 - `No duplicates`, `Looking for duplicates…`, `N copies · <size>` and the disabled button's "Find duplicates works in the Files view";
 - the update dialog: "Version X.Y.Z is available (you have A.B.C)", "Version X.Y.Z", "New" / "Fixed" / "Breaking
-  changes", "No release notes", the buttons "Not now", "Skip this version" and "Update now", "Downloading…" (with
-  `X.X MB` or `X.X of Y.Y MB`), and the status-bar notes "Version X.Y.Z skipped" and "Opened the release page of version
-  X.Y.Z".
+  changes", "No release notes", the buttons "Not now" ("Cancel" while downloading), "Skip this version" and "Update
+  now", "Downloading…" (with `X.X MB` or `X.X of Y.Y MB`), and the status-bar notes "Version X.Y.Z skipped" and
+  "Opened the release page of version X.Y.Z".

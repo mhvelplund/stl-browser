@@ -93,7 +93,8 @@ pub fn run() {
             reveal::reveal_menu_label,
             update::check_update,
             update::skip_update,
-            update::install_update
+            update::install_update,
+            update::cancel_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

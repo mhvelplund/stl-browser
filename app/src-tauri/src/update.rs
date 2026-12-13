@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::fmt;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -265,37 +266,62 @@ pub fn skip_update(state: tauri::State<'_, AppState>) -> Result<(), String> {
     skip_update_impl(&state)
 }
 
-/// How Update now went: the installer runs, or the release page is to be opened instead.
+/// How Update now went: the installer runs, the release page is to be opened instead, or the user
+/// cancelled the download (nothing more happens).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Installed {
     Launched,
     Page(String),
+    Cancelled,
 }
 
-/// Download the offered installer into `dir` and `launch` it. With no installer for this system,
-/// or when the download or the launch fails, the answer is the release page.
+/// The error a download gives when it saw the cancel flag.
+pub const CANCELLED: &str = "cancelled";
+
+/// Download the offered installer into `dir` and `launch` it. `download` gets the cancel flag
+/// (cleared here first) and stops when it is set; a cancelled install launches nothing, leaves no
+/// installer and doesn't open the release page. With no installer for this system, or when the
+/// download or the launch fails, the answer is the release page.
 pub fn install_update_impl(
     state: &AppState,
     dir: &Path,
-    download: impl FnOnce(&str, &Path) -> Result<(), String>,
+    download: impl FnOnce(&str, &Path, &AtomicBool) -> Result<(), String>,
     launch: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<Installed, String> {
     let info = state.update.lock().map_err(|e| e.to_string())?.clone().ok_or("no update on offer")?;
+    let cancel = &state.cancel_update;
+    cancel.store(false, Ordering::SeqCst);
     let run = || -> Result<(), String> {
         let asset = info.download.as_ref().ok_or("no installer for this system")?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         // the name is the one `installer_name` made, so it is a plain file name
         let file = dir.join(&asset.name);
-        download(&asset.url, &file)?;
+        let got = download(&asset.url, &file, cancel);
+        if cancel.load(Ordering::SeqCst) {
+            let _ = std::fs::remove_file(&file);
+            return Err(CANCELLED.into());
+        }
+        got?;
         launch(&file)
     };
     match run() {
         Ok(()) => Ok(Installed::Launched),
+        Err(_) if cancel.load(Ordering::SeqCst) => Ok(Installed::Cancelled),
         Err(e) => {
             eprintln!("update {} not installed: {e}", info.latest);
             Ok(Installed::Page(info.url))
         }
     }
+}
+
+/// Stop the running Update now download before its next chunk.
+pub fn cancel_update_impl(state: &AppState) {
+    state.cancel_update.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command(async)]
+pub fn cancel_update(state: tauri::State<'_, AppState>) {
+    cancel_update_impl(&state);
 }
 
 /// Download progress of Update now (`update-progress`).
@@ -307,7 +333,8 @@ pub struct UpdateProgress {
 }
 
 /// Update now: download the installer to a temp folder, start it and quit. When that can't be
-/// done, open the release page in the browser and answer `"page"`.
+/// done, open the release page in the browser and answer `"page"`; after `cancel_update`, answer
+/// `"cancelled"` and do nothing more.
 #[tauri::command(async)]
 pub fn install_update(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<String, String> {
     let dir = std::env::temp_dir().join("stl-browser-update");
@@ -320,7 +347,7 @@ pub fn install_update(app: tauri::AppHandle, state: tauri::State<'_, AppState>) 
         }
     };
     let launch = |file: &Path| app.opener().open_path(file.display().to_string(), None::<&str>).map_err(|e| e.to_string());
-    match install_update_impl(&state, &dir, |url, dest| download(url, dest, progress), launch)? {
+    match install_update_impl(&state, &dir, |url, dest, cancel| download(url, dest, cancel, progress), launch)? {
         Installed::Launched => {
             app.exit(0);
             Ok("launched".into())
@@ -329,17 +356,16 @@ pub fn install_update(app: tauri::AppHandle, state: tauri::State<'_, AppState>) 
             app.opener().open_url(&url, None::<&str>).map_err(|e| format!("Could not open {url}: {e}"))?;
             Ok("page".into())
         }
+        Installed::Cancelled => Ok("cancelled".into()),
     }
 }
 
-/// An HTTP client with the app's user agent; every request gives up after `timeout`.
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(timeout)).user_agent("stl-browser").build().into()
-}
-
-/// The releases JSON (the app's only request besides an installer download).
+/// The releases JSON (the app's only request besides an installer download); the whole request
+/// gives up after 10 s.
 pub fn fetch_releases(url: &str) -> Result<String, String> {
-    agent(Duration::from_secs(10))
+    let agent: ureq::Agent =
+        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).user_agent("stl-browser").build().into();
+    agent
         .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -349,28 +375,60 @@ pub fn fetch_releases(url: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Download `url` to `dest` (through `dest.part`, so a broken download leaves no installer).
-fn download(url: &str, dest: &Path, mut progress: impl FnMut(u64, Option<u64>)) -> Result<(), String> {
-    let mut res = agent(Duration::from_secs(15 * 60)).get(url).call().map_err(|e| e.to_string())?;
+/// Download `url` to `dest`. There is no total time limit, so a slow link that keeps delivering
+/// finishes; a stalled one fails: 15 s to look up the host and 15 s to connect, 30 s for the
+/// response headers, and 30 s for any one read of the connection.
+fn download(url: &str, dest: &Path, cancel: &AtomicBool, progress: impl FnMut(u64, Option<u64>)) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_resolve(Some(Duration::from_secs(15)))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .user_agent("stl-browser")
+        .build()
+        .into();
+    let mut res = agent.get(url).call().map_err(|e| e.to_string())?;
     let total = res.body().content_length();
-    let mut reader = res.body_mut().with_config().limit(u64::MAX).reader();
+    let reader = res.body_mut().with_config().limit(u64::MAX).reader();
+    save(reader, total, dest, cancel, progress)
+}
+
+/// Copy `reader` to `dest` through `dest.part`, checking `cancel` before each chunk. A cancelled
+/// (`CANCELLED`), broken or short download leaves neither file.
+fn save(
+    mut reader: impl Read,
+    total: Option<u64>,
+    dest: &Path,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
     let part = dest.with_file_name(format!("{}.part", dest.file_name().unwrap_or_default().to_string_lossy()));
     let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-    let mut buf = vec![0; 64 * 1024];
-    let mut received = 0u64;
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let mut copy = || -> Result<(), String> {
+        let mut buf = vec![0; 64 * 1024];
+        let mut received = 0u64;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(CANCELLED.into());
+            }
+            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            received += n as u64;
+            progress(received, total);
         }
-        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        received += n as u64;
-        progress(received, total);
-    }
+        if total.is_some_and(|t| t != received) {
+            return Err(format!("download cut short at {received} bytes"));
+        }
+        Ok(())
+    };
+    let copied = copy();
     drop(file);
-    if total.is_some_and(|t| t != received) {
+    if let Err(e) = copied {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("download cut short at {received} bytes"));
+        return Err(e);
     }
     let _ = std::fs::remove_file(dest);
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
@@ -607,13 +665,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = state(dir.path());
         let into = dir.path().join("updates");
-        assert!(install_update_impl(&s, &into, |_, _| unreachable!(), |_| unreachable!()).is_err(), "nothing offered");
+        assert!(install_update_impl(&s, &into, |_, _, _| unreachable!(), |_| unreachable!()).is_err(), "nothing offered");
         offer(&s, Some(setup()));
         let mut launched = None;
         let got = install_update_impl(
             &s,
             &into,
-            |url, dest| {
+            |url, dest, _| {
                 assert_eq!(url, "https://example.test/d/setup.exe");
                 std::fs::write(dest, b"installer").map_err(|e| e.to_string())
             },
@@ -635,9 +693,97 @@ mod tests {
         let page = Ok(Installed::Page("https://example.test/r/1.7.0".into()));
         // no installer for this system: nothing is downloaded
         offer(&s, None);
-        assert_eq!(install_update_impl(&s, dir.path(), |_, _| unreachable!(), |_| unreachable!()), page);
+        assert_eq!(install_update_impl(&s, dir.path(), |_, _, _| unreachable!(), |_| unreachable!()), page);
         offer(&s, Some(setup()));
-        assert_eq!(install_update_impl(&s, dir.path(), |_, _| Err("offline".into()), |_| unreachable!()), page);
-        assert_eq!(install_update_impl(&s, dir.path(), |_, _| Ok(()), |_| Err("refused".into())), page);
+        assert_eq!(install_update_impl(&s, dir.path(), |_, _, _| Err("offline".into()), |_| unreachable!()), page);
+        assert_eq!(install_update_impl(&s, dir.path(), |_, _, _| Ok(()), |_| Err("refused".into())), page);
+    }
+
+    #[test]
+    fn a_cancelled_install_neither_launches_nor_opens_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = state(dir.path());
+        offer(&s, Some(setup()));
+        // the user cancels while the download runs: it sees the flag and stops
+        let got = install_update_impl(
+            &s,
+            dir.path(),
+            |_, _, cancel| {
+                cancel_update_impl(&s);
+                assert!(cancel.load(Ordering::SeqCst));
+                Err(CANCELLED.into())
+            },
+            |_| unreachable!(),
+        );
+        assert_eq!(got, Ok(Installed::Cancelled));
+        // cancelled just as the download finished: the installer isn't started, and is removed
+        let got = install_update_impl(
+            &s,
+            dir.path(),
+            |_, dest, _| {
+                std::fs::write(dest, b"installer").unwrap();
+                cancel_update_impl(&s);
+                Ok(())
+            },
+            |_| unreachable!(),
+        );
+        assert_eq!(got, Ok(Installed::Cancelled));
+        assert!(!dir.path().join(setup().name).exists());
+    }
+
+    #[test]
+    fn each_install_starts_uncancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = state(dir.path());
+        offer(&s, Some(setup()));
+        cancel_update_impl(&s);
+        let got = install_update_impl(
+            &s,
+            dir.path(),
+            |_, _, cancel| {
+                assert!(!cancel.load(Ordering::SeqCst), "a cancel from before this install is forgotten");
+                Ok(())
+            },
+            |_| Ok(()),
+        );
+        assert_eq!(got, Ok(Installed::Launched));
+    }
+
+    #[test]
+    fn save_writes_through_a_part_file_with_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("setup.exe");
+        let data = vec![7u8; 150 * 1024];
+        let mut seen = Vec::new();
+        save(&data[..], Some(data.len() as u64), &dest, &AtomicBool::new(false), |r, t| seen.push((r, t))).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
+        assert!(!dir.path().join("setup.exe.part").exists());
+        assert_eq!(seen.last(), Some(&(data.len() as u64, Some(data.len() as u64))));
+    }
+
+    #[test]
+    fn a_cancelled_or_broken_save_leaves_no_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("setup.exe");
+        let part = dir.path().join("setup.exe.part");
+        let data = vec![7u8; 300 * 1024];
+        // cancelled after the first chunk
+        let cancel = AtomicBool::new(false);
+        let got = save(&data[..], Some(data.len() as u64), &dest, &cancel, |_, _| cancel.store(true, Ordering::SeqCst));
+        assert_eq!(got, Err(CANCELLED.to_string()));
+        assert!(!dest.exists() && !part.exists());
+        // cut short
+        let got = save(&data[..1000], Some(data.len() as u64), &dest, &AtomicBool::new(false), |_, _| {});
+        assert!(got.is_err());
+        assert!(!dest.exists() && !part.exists());
+        // a read error (a stalled connection timing out)
+        struct Stalled;
+        impl Read for Stalled {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"))
+            }
+        }
+        assert!(save(Stalled, None, &dest, &AtomicBool::new(false), |_, _| {}).is_err());
+        assert!(!dest.exists() && !part.exists());
     }
 }
