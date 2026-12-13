@@ -1,3 +1,12 @@
+## v1.7.0 (2026-12-13)
+
+### Feat
+
+- let the update download be cancelled
+- check GitHub for new releases and offer to update
+- show the app version in the window title
+- new app icon
+
 ## v1.6.0 (2026-12-13)
 
 ### Feat
