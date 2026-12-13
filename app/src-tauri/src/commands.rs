@@ -10,7 +10,7 @@ use stl_core::vtree::hide::hide_state;
 use stl_core::vtree::tags::{Tag, TagKind, UserTags, check_writable, normalize};
 use stl_index::{scanstore, tagstore};
 
-use crate::browse::{self, Duplicates, Found, Listing, NodeTags, SearchMode, TagView, Target, View};
+use crate::browse::{self, Duplicates, FolderInfoView, Found, Listing, NodeTags, SearchMode, TagView, Target, View};
 use crate::indexer::{self, BUSY};
 use crate::state::{AppState, IndexGuard};
 use crate::thumbs::ThumbReady;
@@ -103,6 +103,21 @@ pub fn select_thumb(state: tauri::State<'_, AppState>, node_key: String, image_k
 #[tauri::command(async)]
 pub fn list_folder(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, show_hidden: bool) -> Result<Listing, String> {
     list_folder_impl(&state, view, path, show_hidden)
+}
+
+pub fn folder_info_impl(state: &AppState, view: View, path: Vec<String>, name: String, show_hidden: bool) -> Result<FolderInfoView, String> {
+    let views = state.views()?;
+    let user = user_tags(state)?;
+    let hide = state.hide(&views, view, &user, show_hidden);
+    browse::folder_info(&views, view, &path, &name, &user, &hide)
+}
+
+/// What the folder `name` listed at `path` holds (`name == ""` is the folder at `path`): its mesh
+/// files, their size and the tags on them. Hidden items are left out unless `show_hidden`. Walks
+/// the subtree, so the UI asks only once the pointer has rested on a tile.
+#[tauri::command(async)]
+pub fn folder_info(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, show_hidden: bool) -> Result<FolderInfoView, String> {
+    folder_info_impl(&state, view, path, name, show_hidden)
 }
 
 pub fn locate_impl(state: &AppState, from: View, path: &[String], to: View) -> Result<Vec<String>, String> {

@@ -364,6 +364,42 @@ drag, extract, tag and hide actions.
   (Back returns). It is exclusive with the search bar: opening one closes the other. Esc clears the selection, then
   closes the results.
 
+## Folder info box
+
+Resting the pointer on a folder-like item shows a box with three sections split by lines: the item's real paths, a
+summary (`N files · X.X MB`) and the tags found on its files. Files and padlock items keep the plain path tooltip.
+
+- **Which items:** every folder-like item (volume, collection, group, model, variant, part, `images`, `docs`, folder,
+  archive) in both views, in listings, search results (tiles and list rows) and duplicate results.
+- **What is counted** (`stl_core::vtree::info`, command `folder_info(view, path, name, show_hidden)`; `name == ""` is the
+  folder at `path`): the mesh files at or below the item, exactly the leaves `Counts.files` counts (`model` and `scene`
+  files), so the box's file count equals the tile's `files`. The size is the sum of their `entries.size` (`Info.size`,
+  set from the index; a file without a size adds nothing). It is computed on demand by walking the subtree once, not
+  stored, and not filtered by the shown file endings (like the tile counts).
+- **Hidden items** are skipped with the same rule as listings and counts (`Hide::skips`): with Show hidden off, hidden
+  files and folders are neither counted nor sized, and an item that is hidden itself (a `hidden:` search hit) shows what
+  it holds. With Show hidden on they are counted, and show up as a `Hidden` row.
+- **Tags** are counted per file: a file has the tags it has itself (`visible_own`) plus everything inherited from the
+  folders above it, including those above the hovered item, from the tree root down (`inherited_along`, `Inherited::push`).
+  So the user-override rule of search and dots holds: generated tags of a kind a user-set value above has set are not
+  counted. A tag counts once per file. The flags are rows too: `Supported` (the flag on the file, or from a folder above)
+  and `Hidden` (the file or a folder above is hidden).
+- **Rows:** one row per tag, a dot in the kind's colour, the name and `× n` (the files that have it), in two columns,
+  ordered by kind (user, supported, creator, edition, hidden), then count (most first), then name. At most 8 rows show,
+  followed by a line `+k more` for the rest. With no tagged files there is no third section; with no mesh files the
+  summary reads `0 files · 0 MB`.
+- **Size text** (`info.ts` `formatMB`): decimal megabytes with one decimal (`315.4 MB`), `0 MB` for nothing and
+  `< 0.1 MB` for a tiny non-zero sum.
+- **Timing and closing:** the box opens when the pointer has rested on the item for 500 ms (a few pixels of jitter don't
+  restart the wait) and closes on leave, press, scroll, wheel, key, context menu, drag start and window blur, and while
+  the pointer is over the tile's tag dots (which have their own popover). It never takes the pointer. Until the answer
+  arrives the summary reads `…`; if the answer fails (the folder vanished) the paths stay and nothing else shows. It
+  opens beside the pointer and flips or slides to stay inside the window.
+- **Answers are cached in the UI** per (view, listing path, name, Show hidden) (`infocache.ts`) and forgotten on
+  `index-done` and after any tag or hide edit (`add_tag`, `remove_tag`, `hide_tag`, `unhide_tag`, `edit_tags`). An
+  answer that was still on its way at that moment is returned but not kept, and the box drops an answer for an item it
+  no longer shows.
+
 ## Tags
 
 ### Kinds

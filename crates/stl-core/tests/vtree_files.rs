@@ -19,7 +19,7 @@ fn folder(id: i64, rel: &str) -> SourceRow {
 }
 
 fn entry(id: i64, source_id: i64, path: &str, chain: &[&str]) -> EntryRow {
-    EntryRow { id, source_id, path: s(path), chain: chain.iter().map(|c| s(c)).collect(), locked: false }
+    EntryRow { id, source_id, path: s(path), chain: chain.iter().map(|c| s(c)).collect(), locked: false, size: None }
 }
 
 fn at(t: &Tree, path: &str) -> NodeId {

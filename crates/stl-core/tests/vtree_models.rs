@@ -19,6 +19,7 @@ fn file(model_id: i64, entry_id: i64, name: &str, kind: &str, part_group: &str, 
         variant: s(variant),
         real: format!("D:\\V\\x.rar!f{entry_id}"),
         key: format!("f:D:\\V\\x.rar|f{entry_id}"),
+        size: None,
     }
 }
 

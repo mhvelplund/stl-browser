@@ -8,6 +8,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use stl_core::vtree::filter::Shown;
 use stl_core::vtree::hide::{HiddenItems, hide_state};
+use stl_core::vtree::info::folder_info as folder_info_of;
 use stl_core::vtree::search::{Field, Inherited, Matcher, Mode, TagFilter, search as vtree_search};
 use stl_core::vtree::tags::{Flag, Tag, UserTags, copy_tags, link_tags, parse_query};
 use stl_core::vtree::{Counts, Node, NodeId, NodeKind, Tree, counts, is_file_kind};
@@ -576,6 +577,43 @@ pub fn list(
         images: k.images,
         items,
     }
+}
+
+/// One row of a folder's tag section: `count` of its mesh files have the tag.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagCountView {
+    pub kind: String,
+    pub name: String,
+    pub count: u32,
+}
+
+/// What a folder holds, for its hover box: its mesh files (what the tile's `files` counts), their
+/// total size and the tags found on them, ordered by kind, then count, then name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderInfoView {
+    pub files: u32,
+    pub bytes: u64,
+    pub tags: Vec<TagCountView>,
+}
+
+/// The info of the node `name` listed by the folder at `path` (`name == ""` is that folder). Hidden
+/// items are left out as the listing leaves them out; the tags are what each file has itself plus
+/// everything it inherits, from the folders above the node included.
+pub fn folder_info(views: &Views, view: View, path: &[String], name: &str, user: &UserTags, hide: &Hide) -> Result<FolderInfoView, String> {
+    let t = &views.get(view).tree;
+    let at = locate_node(views, view, path, name)?;
+    // what the node inherits: its ancestors from the root down to the folder that lists it
+    let above = if name.is_empty() { &path[..path.len().saturating_sub(1)] } else { path };
+    let start = inherited_along(t, above, user, &hide.items);
+    let own = |id: NodeId| own_tags(t, id, user, &hide.items);
+    let info = folder_info_of(t, at.id, &start, &own, &|p, c| hide.skips(p, c));
+    Ok(FolderInfoView {
+        files: info.files,
+        bytes: info.bytes,
+        tags: info.tags.into_iter().map(|c| TagCountView { kind: c.kind.as_str().to_string(), name: c.name, count: c.count }).collect(),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1444,6 +1482,98 @@ mod tests {
         let hidden_keys: Vec<_> = item(&list_show(&state, View::Models, &["vol"], false), "coll").pics.iter().map(|p| p.key.clone()).collect();
         assert!(hidden_keys.iter().all(|k| !k.ends_with("orc.jpg") && !k.ends_with("orc.stl")), "{hidden_keys:?}");
         assert!(item(&list_show(&state, View::Models, &["vol"], true), "coll").pics.iter().any(|p| p.key.ends_with("orc.jpg")));
+    }
+
+    fn info_of(state: &AppState, view: View, path: &[&str], name: &str, show: bool) -> FolderInfoView {
+        crate::commands::folder_info_impl(state, view, segs(path), name.into(), show).unwrap()
+    }
+
+    fn rows_of(i: &FolderInfoView) -> Vec<(&str, &str, u32)> {
+        i.tags.iter().map(|t| (t.kind.as_str(), t.name.as_str(), t.count)).collect()
+    }
+
+    #[test]
+    fn folder_info_counts_the_files_the_tile_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        for view in [View::Models, View::Files] {
+            for path in [&[][..], &["vol"], &["vol", "coll"]] {
+                let l = list_show(&state, view, path, false);
+                for it in l.items.iter().filter(|i| i.openable) {
+                    let i = info_of(&state, view, path, &it.name, false);
+                    assert_eq!(i.files, it.files, "{view:?} {path:?} {}", it.name);
+                }
+            }
+        }
+        // the sizes come from the index: each fixture mesh is one byte
+        let i = info_of(&state, View::Files, &["vol", "coll"], "orc", false);
+        assert_eq!((i.files, i.bytes), (1, 1));
+        let i = info_of(&state, View::Models, &["vol"], "coll", false);
+        assert_eq!((i.files, i.bytes), (2, 2));
+        // the folder itself
+        let i = info_of(&state, View::Files, &["vol", "coll"], "", false);
+        assert_eq!((i.files, i.bytes), (2, 2));
+        assert!(i.tags.is_empty());
+    }
+
+    #[test]
+    fn folder_info_tags_count_own_and_inherited_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        tag(&state, View::Files, &["vol", "coll"], "orc", "user", "Tinmen");
+        tag(&state, View::Files, &["vol"], "coll", "creator", "acme");
+        // below the tagged folder, and from a folder above the hovered one
+        let orc = info_of(&state, View::Files, &["vol", "coll"], "orc", false);
+        assert_eq!(rows_of(&orc), [("user", "tinmen", 1), ("creator", "acme", 1)]);
+        let elf = info_of(&state, View::Files, &["vol", "coll"], "elf", false);
+        assert_eq!(rows_of(&elf), [("creator", "acme", 1)]);
+        let coll = info_of(&state, View::Files, &["vol"], "coll", false);
+        assert_eq!(rows_of(&coll), [("user", "tinmen", 1), ("creator", "acme", 2)]);
+        // the same through the folder itself, and in the Models view
+        assert_eq!(info_of(&state, View::Files, &["vol", "coll", "orc"], "", false), orc);
+        let m = info_of(&state, View::Models, &["vol", "coll"], "orc", false);
+        assert_eq!(rows_of(&m), rows_of(&orc));
+        // a flag
+        crate::commands::edit_tags_impl(&state, View::Models, vec![tgt(&["vol", "coll"], "elf")], EditOp::Add, "support".into(), "supported".into()).unwrap();
+        let coll = info_of(&state, View::Models, &["vol"], "coll", false);
+        assert_eq!(rows_of(&coll), [("user", "tinmen", 1), ("support", "supported", 1), ("creator", "acme", 2)]);
+    }
+
+    #[test]
+    fn folder_info_leaves_out_hidden_files_unless_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_in(&state, View::Files, &["vol", "coll", "orc"], "orc.stl", EditOp::Fill);
+        let tile = |show| item(&list_show(&state, View::Files, &["vol", "coll"], show), "orc").files;
+        let hidden = info_of(&state, View::Files, &["vol", "coll"], "orc", false);
+        assert_eq!((hidden.files, hidden.bytes, tile(false)), (0, 0, 0));
+        assert!(hidden.tags.is_empty());
+        let shown = info_of(&state, View::Files, &["vol", "coll"], "orc", true);
+        assert_eq!((shown.files, shown.bytes, tile(true)), (1, 1, 1));
+        assert_eq!(rows_of(&shown), [("hidden", "hidden", 1)]);
+        // a hidden folder: counted through it with Show hidden on, and nothing in the parent without
+        hide_in(&state, View::Files, &["vol", "coll"], "elf", EditOp::Fill);
+        let coll = |show| info_of(&state, View::Files, &["vol"], "coll", show);
+        assert_eq!(coll(false).files, 0);
+        assert_eq!(item(&list_show(&state, View::Files, &["vol"], false), "coll").files, 0);
+        assert_eq!((coll(true).files, rows_of(&coll(true))), (2, vec![("hidden", "hidden", 2)]));
+        // hovering the hidden folder itself (found by a `hidden:` search) shows what it holds
+        let elf = info_of(&state, View::Files, &["vol", "coll"], "elf", false);
+        assert_eq!((elf.files, rows_of(&elf)), (1, vec![("hidden", "hidden", 1)]));
+    }
+
+    #[test]
+    fn folder_info_of_a_vanished_node_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        let r = crate::commands::folder_info_impl(&state, View::Files, segs(&["vol", "coll"]), "gone".into(), false);
+        assert!(r.unwrap_err().contains("no longer exists"));
+    }
+
+    #[test]
+    fn folder_info_serializes_camel_case() {
+        let i = FolderInfoView { files: 2, bytes: 3, tags: vec![TagCountView { kind: "user".into(), name: "x".into(), count: 2 }] };
+        assert_eq!(serde_json::to_string(&i).unwrap(), r#"{"files":2,"bytes":3,"tags":[{"kind":"user","name":"x","count":2}]}"#);
     }
 
     #[test]

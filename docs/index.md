@@ -36,7 +36,7 @@ crates/stl-core/    pure logic, no I/O
   resolve/            the model resolver: physical/logical trees, model detection, asset attachment, unit collapse
   vtree/              the tree type, naming rules and hover paths (mod.rs), models.rs and files.rs view builders,
                       search.rs, dupes.rs (duplicate archives), filter.rs (shown endings), tags.rs, hide.rs (hidden items), export.rs (export plans),
-                      locate.rs (view switch)
+                      info.rs (folder info box: mesh files, size, tag counts), locate.rs (view switch)
 crates/stl-scan/    archive access: archive.rs (ZIP/7Z/RAR behind one `Archive` trait), nested.rs, extract.rs,
                     session.rs (ExtractSession), discover.rs
 crates/stl-thumb/   cache.rs, image.rs, mesh.rs (STL/OBJ), preview.rs (3MF/LYS pictures), raster.rs (CPU renderer and
@@ -47,7 +47,7 @@ crates/stl-drag/    lib.rs (Descriptor, Contents), promise.rs (top-level items, 
 crates/stl-index/   paths, db.rs (schema + migrations), config.rs, scanstore.rs, resolvestore.rs, views.rs,
                     thumbstore.rs, tagstore.rs, export.rs, dupes.rs (archives and their members' sizes and CRCs), parity.rs; bin/stlx.rs (dev CLI)
 app/src-tauri/      Tauri shell: lib.rs (setup, `thumb` protocol), state.rs (DB, cached views, duplicate groups, busy flags, thumbnail
-                    service), commands.rs, browse.rs (listings, carousels, search, tags), indexer.rs, thumbs.rs,
+                    service), commands.rs, browse.rs (listings, carousels, search, tags, `folder_info`), indexer.rs, thumbs.rs,
                     export.rs (begin_drag, extract_to, open_file)
 app/src/            SvelteKit UI (static adapter): routes/+page.svelte, components and pure modules in lib/ (see ui.md)
 ```

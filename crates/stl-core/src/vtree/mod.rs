@@ -5,6 +5,7 @@ pub mod dupes;
 pub mod export;
 pub mod filter;
 pub mod hide;
+pub mod info;
 pub mod locate;
 pub mod files;
 pub mod models;
@@ -45,6 +46,8 @@ pub fn is_file_kind(kind: NodeKind) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Info {
     pub entry_id: Option<i64>,
+    /// Size in bytes of a file leaf's entry (`entries.size`), when the index has one.
+    pub size: Option<u64>,
     pub file_kind: Option<String>,
     pub model_id: Option<i64>,
     pub group_id: Option<i64>,

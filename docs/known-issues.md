@@ -141,8 +141,6 @@ when a review defers them.
 
 ## Hidden items
 
-- **Folder hover counts (issue #26) must use the hidden-aware counts** (`Hide::counts`, `AppState::hide`), not
-  `ViewTree::counts`, or a folder's hover would count items that Show hidden leaves out.
 - **Opening a `hidden:` hit that is itself hidden** closes search and lists the deepest visible folder above it while
   Show hidden is off, because a hidden folder along a path counts as missing.
 - **The prefix rule is textual:** a folder named with a `!` is cut at it like an archive boundary, which can only hide
@@ -166,6 +164,17 @@ when a review defers them.
   under the other spelling is not matched to its node.
 - **No test drives the UI**: the button, `DupeBar`, `DupeTiles` and the result headers were checked by type check, a
   production build and the pure-module tests only.
+
+## Folder info box
+
+- **It walks the subtree on every first hover** (a whole library at the root volume), with one `Inherited` push per
+  folder. The answer is cached in the UI, but not in the backend, and an index run or tag edit clears it.
+- **A file without an indexed size adds nothing** to the size, with no hint in the box.
+- **Mouse only:** the box opens on pointer rest, not on keyboard focus.
+- **It stays where the pointer first rested** while the pointer moves inside the same tile.
+- **A failed or vanished folder shows only its paths**, with no error text.
+- **No test drives the UI:** the rest delay, closing, placement and the box itself were checked by type check, a
+  production build and the pure-module tests (`info.ts`, `infocache.ts`) only. `infohover.ts` (DOM events) has no test.
 
 ## Ideas not built yet
 

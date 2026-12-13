@@ -1,6 +1,7 @@
 // Types and calls for the Tauri commands and events (see app/src-tauri/src/{browse,commands,indexer}.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { createInfoCache } from "./infocache";
 
 export type View = "models" | "files";
 
@@ -142,6 +143,20 @@ export const search = (view: View, path: string[], query: string, mode: SearchMo
   invoke<Found>("search", { view, path, query, mode, caseSensitive, showHidden });
 /** The archives below `path` (Files view) that have a copy with the same content, grouped per content. */
 export const findDuplicates = (path: string[], showHidden: boolean) => invoke<Duplicates>("find_duplicates", { path, showHidden });
+/** One row of a folder's tag section: how many of its mesh files have the tag. */
+export type TagCount = { kind: TagKind; name: string; count: number };
+
+/** What a folder holds: its mesh files (what the tile counts), their size in bytes, and the tags on them. */
+export type FolderInfo = { files: number; bytes: number; tags: TagCount[] };
+
+/** The folder `name` listed at `path` (`name === ""` is that folder), asked for when the pointer rests on it. */
+export const folderInfo = (view: View, path: string[], name: string, showHidden: boolean) =>
+  invoke<FolderInfo>("folder_info", { view, path, name, showHidden });
+/** `folderInfo` answers kept until an index run or a tag / hide edit; see `infocache.ts`. */
+export const infoCache = createInfoCache(folderInfo);
+/** A tag or hide edit may change the info boxes: forget their answers once it is done (also when it failed part-way). */
+const edited = <T>(p: Promise<T>): Promise<T> => p.finally(() => infoCache.invalidate());
+
 export const status = () => invoke<Status>("status");
 export const addFolder = (path: string) => invoke<RootInfo>("add_folder", { path });
 /** Rescan the folder at `path` (everything at the library root). */
@@ -169,13 +184,13 @@ export type NodeTags = {
 
 export const nodeTags = (view: View, path: string[], name: string) => invoke<NodeTags>("node_tags", { view, path, name });
 export const addTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("add_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("add_tag", { view, path, name, kind, tag }));
 export const removeTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("remove_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("remove_tag", { view, path, name, kind, tag }));
 export const hideTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("hide_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("hide_tag", { view, path, name, kind, tag }));
 export const unhideTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("unhide_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("unhide_tag", { view, path, name, kind, tag }));
 export const allTags = () => invoke<Tag[]>("all_tags");
 
 /** An item: `name` in the folder at `path` (`name === ""` is that folder). */
@@ -189,7 +204,7 @@ export type EditResult = { changed: number; skipped: number };
 
 export const nodesTags = (view: View, targets: Target[]) => invoke<TargetTags[]>("nodes_tags", { view, targets });
 export const editTags = (view: View, targets: Target[], op: EditOp, kind: TagKind, tag: string) =>
-  invoke<EditResult>("edit_tags", { view, targets, op, kind, tag });
+  edited(invoke<EditResult>("edit_tags", { view, targets, op, kind, tag }));
 
 export const beginDrag = (view: View, targets: Target[], showHidden: boolean) => invoke<DragInfo>("begin_drag", { view, targets, showHidden });
 export const extractTo = (view: View, targets: Target[], dest: string, showHidden: boolean) =>
@@ -204,4 +219,7 @@ export const onExtractProgress = (cb: (p: ExtractProgress) => void): Promise<Unl
 export const onExtractDone = (cb: (d: ExtractDone) => void): Promise<UnlistenFn> =>
   listen<ExtractDone>("extract-done", (e) => cb(e.payload));
 export const onIndexDone = (cb: (d: IndexDone) => void): Promise<UnlistenFn> =>
-  listen<IndexDone>("index-done", (e) => cb(e.payload));
+  listen<IndexDone>("index-done", (e) => {
+    infoCache.invalidate();
+    cb(e.payload);
+  });

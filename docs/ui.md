@@ -66,12 +66,21 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   reports the visible index range for thumbnail requests. Revealing a tile re-applies when the layout settles (a
   scrollbar appearing drops a column) until the user scrolls.
 - **`Tile`:**
-  - a button with `title` = the real paths, one per line;
+  - a button with `title` = the real paths, one per line, for files and padlock items; a folder-like item has no `title`
+    and opens the info box instead (`InfoBox`, below);
   - square art (`TileArt`), a badge top-left (the archive format, or `MODEL`), the name (ellipsis) and `subtitle()`;
   - with more than one carousel slot: ‹ › buttons on hover/focus and a `k / n` chip. The arrows don't select or open the
     tile;
   - a **hidden item** (`item.hide` set, listed because Show hidden is on or found by `hidden:`) is dimmed to 45 %
     opacity (the tile's button, or the result row) and carries the hidden dot.
+- **`InfoBox`:** the folder info box (see [Folder info box](features.md#folder-info-box)), mounted once in
+  `+page.svelte`. A `position: fixed` popover like the `TagDots` one (`--bar` background, `--ctl-line` border, tokens
+  only, `pointer-events: none`): the real paths, a `--line` rule, the summary, another rule and the tag rows in a
+  two-column grid (a dot in `--tag-<kind>` / `--tag-hidden`, the name, `× n`), then `+k more`. Tiles (`Tile`, also in
+  `DupeTiles`) and result rows (`ResultList`) ask for it with the `infoHover` action (`infohover.ts`, which holds the
+  rest timer and the close events and tells the one box what to show); the page gives them the view, Show hidden and the
+  listing path as Svelte context (`INFO_CONTEXT`), and a hit brings its own `parent`. The box is placed hidden, measured,
+  then shown (`place`), so it doesn't flash at the corner. Answers come through `api.infoCache`.
 - **`TileArt`:** a composite is a CSS 2×2 grid, and a pic (or a file's own `sub` picture) is one `<img>`
   (`object-fit: contain`, `draggable="false"`). An id with no url yet shows a pulsing skeleton. A `null` url, or no
   slot, shows `KindIcon`. While the pointer rests on a tile showing a mesh still (`hover` from `Tile`), the turntable
@@ -124,6 +133,8 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `carousel.ts` | Slots from an item (and a file's own extra pictures), stepping, slot keys, and high/low thumbnail requests from the visible range |
 | `spin.ts` | The turntable strip's url for a mesh still, frame count and hover delay |
 | `dragstart.ts` | The 6 px drag threshold |
+| `info.ts` | Folder info box text and layout: `formatMB`, `summary`, `tagRows` (kind / count / name order, 8-row cap, `moreLabel`), `rowLabel`, the 500 ms `REST_MS` and `movedAway` jitter test, `place` (box position and flipping) |
+| `infocache.ts` | The `folder_info` answers per (view, path, name, Show hidden), `invalidate()`, and dropping answers that were in flight at an invalidation |
 | `search.ts` | Highlight runs from char marks (`Array.from`), the relative "where" path, the scope label |
 | `dupes.ts` | Duplicate results: set headers (`N copies · size`), human sizes, flattening sets to hits, the truncation note |
 | `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited, hide)`: one `{ kind, inherited }` per kind, solid wins, a last hidden dot) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`), the Hidden checkbox and menu (`hideState`, `hideFrom`, `hideEntry`) |
@@ -175,6 +186,8 @@ Some strings are pinned by tests or by the design, so change them with care:
 - the panel title `N items`, the checkbox "Hidden" (hidden items) and the section heading "Removed tags" (hidden tags);
 - the Show hidden hover texts "Show hidden items" / "Hide hidden items", and the notes "N hidden files left out of the
   drag (Show hidden is off)" and "· N hidden files left out (Show hidden is off)" after an extraction;
+- the info box: `N files · X.X MB` (`1 file`, `0 files · 0 MB`, `< 0.1 MB`), `…` while loading, the rows `Supported` and
+  `Hidden`, `× n`, and `+k more`;
 - the faded pill tooltip `k of N`;
 - the skip hint `N items share a folder with another item and are skipped`;
 - the footer `N selected`;
