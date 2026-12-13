@@ -1,10 +1,10 @@
 <script lang="ts">
   import "#lib/theme.css";
-  import { onMount } from "svelte";
+  import { onMount, setContext } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import * as api from "#lib/api.ts";
-  import type { ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, View } from "#lib/api.ts";
+  import type { Duplicates, ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, View } from "#lib/api.ts";
   import ContextMenu, { type Entry } from "#lib/ContextMenu.svelte";
   import { dragHint } from "#lib/dragrun.ts";
   import { extractHint } from "#lib/extractrun.ts";
@@ -13,8 +13,13 @@
   import { idle, step, type Run, type RunEvent } from "#lib/indexrun.ts";
   import { exportTargets as targetsOf, folderSummary } from "#lib/items.ts";
   import { hitId, whereShort } from "#lib/search.ts";
+  import { EMPTY as NO_DUPES, flatten, headers as dupeHeaders, note as dupesNote } from "#lib/dupes.ts";
   import { goBack, goTo, open, settle, start, up, type Nav } from "#lib/nav.ts";
   import { all, band, click, empty, focus, NONE, prune, sameIds, type Mods, type Selection } from "#lib/selection.ts";
+  import DupeBar from "#lib/DupeBar.svelte";
+  import DupeTiles from "#lib/DupeTiles.svelte";
+  import InfoBox from "#lib/InfoBox.svelte";
+  import { INFO_CONTEXT, type InfoContext } from "#lib/infohover.ts";
   import ResultList from "#lib/ResultList.svelte";
   import SearchBar from "#lib/SearchBar.svelte";
   import StatusBar from "#lib/StatusBar.svelte";
@@ -56,6 +61,8 @@
   let extracting = $state<ExtractProgress | null>(null);
   /** A result to show in the status bar until the next selection. */
   let notice = $state("");
+  /** The Reveal menu entry's text; the backend knows the OS. */
+  let revealLabel = $state("Reveal in File System");
   let visible = { first: 0, last: 0 };
   /** The search bar: open, its query and toggles, the folder it searches and what it found. */
   let searching = $state(false);
@@ -72,6 +79,12 @@
   /** Results as the compact list instead of tiles; remembered in this browser. */
   let asList = $state(readAsList());
   let searchSeq = 0;
+  /** Find duplicates: open, what it found (`null` until the first reply) and its error. It shares the
+   * results area, `scope`, `asList` and the hit selection with search. */
+  let dupesOpen = $state(false);
+  let dupes = $state<Duplicates | null>(null);
+  let dupesError = $state("");
+  let dupesSeq = 0;
 
   function readAsList(): boolean {
     try {
@@ -101,11 +114,15 @@
     }
   });
 
+  // what the tiles and rows need to ask for a folder's info box (read when the box opens)
+  setContext<InfoContext>(INFO_CONTEXT, { view: () => view, showHidden: () => showHidden, listPath: () => listing?.path ?? nav.path });
+
   /** Flip Show hidden: what is listed or found changes, so reload both, keeping what is still there selected. */
   function toggleShowHidden() {
     showHidden = !showHidden;
     load(nav, scroll, true);
     if (searching) runSearch(true);
+    if (dupesOpen) runDupes(true);
   }
 
   /** The tag side panel open; remembered in this browser. */
@@ -143,7 +160,7 @@
   function askThumbs() {
     clearTimeout(thumbTimer);
     thumbTimer = setTimeout(async () => {
-      const items = showingResults ? (asList ? [] : (found?.hits ?? [])) : listing?.items;
+      const items = showingResults ? (asList ? [] : resultHits) : listing?.items;
       if (!items) return;
       const r = requests(items, chosen, visible, extras);
       try {
@@ -196,6 +213,7 @@
   }
 
   function openSearch() {
+    closeDupes();
     scope = nav.path;
     searching = true;
   }
@@ -208,6 +226,40 @@
     found = null;
     searchError = "";
     hitSel = empty;
+  }
+
+  function openDupes() {
+    closeSearch();
+    scope = nav.path;
+    dupesOpen = true;
+    runDupes();
+  }
+
+  function closeDupes() {
+    dupesSeq++;
+    dupesOpen = false;
+    dupes = null;
+    dupesError = "";
+    hitSel = empty;
+  }
+
+  /** Find the duplicates below the scope; a stale reply is dropped. `keep`: a refresh keeps the
+   * selected hits that are still found. */
+  async function runDupes(keep = false) {
+    const my = ++dupesSeq;
+    try {
+      const d = await api.findDuplicates(scope, showHidden);
+      if (my !== dupesSeq) return;
+      dupes = d;
+      scope = d.path;
+      dupesError = "";
+      hitSel = keep ? prune(hitSel, flatten(d).map(hitId)) : empty;
+      askThumbs();
+    } catch (e) {
+      if (my !== dupesSeq) return;
+      dupesError = String(e);
+      dupes = { path: scope, sets: [], truncated: false };
+    }
   }
 
   /** Search the scope for the query (debounced); a stale reply (the user typed on) is dropped.
@@ -254,7 +306,7 @@
   /** Double-click or Enter on a hit closes search: a folder opens in the browser, a file is
    * shown selected in its folder. */
   function openHit(h: Hit) {
-    closeSearch();
+    closeResults();
     if (h.openable) load(goTo(nav, [...h.parent, h.name], scroll));
     else showIn(h.parent, h.name);
   }
@@ -299,8 +351,23 @@
     }
   }
 
-  /** Moving through the folders closes search first. */
-  const leaveSearch = () => searching && closeSearch();
+  /** Show the item in the OS file manager; failures land in the notice. */
+  async function revealInManager(name: string, path: string[]) {
+    try {
+      await api.reveal(view, path, name);
+    } catch (e) {
+      notice = `Could not reveal: ${e}`;
+    }
+  }
+
+  /** Closes search and the duplicates. */
+  function closeResults() {
+    if (searching) closeSearch();
+    if (dupesOpen) closeDupes();
+  }
+
+  /** Moving through the folders closes search and the duplicates first. */
+  const leaveSearch = closeResults;
   function goUp() {
     leaveSearch();
     if (nav.path.length) load(up(nav, scroll));
@@ -463,7 +530,7 @@
     tagsChanged();
   }
 
-  /** The right-click menu of a tile, or of a search hit (which offers only Open and Extract).
+  /** The right-click menu of a tile, or of a search hit (which offers Open, Extract, Reveal and Hide).
    * On a selection of several, only Extract to… (of them all). */
   function showMenu(item: Item | Hit, x: number, y: number) {
     const entries: Entry[] = [];
@@ -481,6 +548,7 @@
     }
     if (item.kind !== "locked") entries.push({ label: "Open", action: () => (hit ? launchHit(hit) : openItem(item as Item)) });
     if (item.kind !== "locked") entries.push({ label: "Extract to…", action: () => extract(targets) });
+    entries.push({ label: revealLabel, action: () => revealInManager(item.name, hit ? hit.parent : nav.path) });
     const h = hideEntry([item]);
     if (hit) {
       if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
@@ -504,6 +572,7 @@
     refreshStatus();
     load(nav, scroll, true);
     if (searching) runSearch(true); // the tree changed
+    if (dupesOpen) runDupes(true);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -515,7 +584,8 @@
       if (showingResults) hitSel = all(hitOrder);
       else sel = all(order);
     } else if (e.key === "Escape") {
-      clearSelection();
+      if (dupesOpen && !selectedCount) closeDupes();
+      else clearSelection();
     } else if ((e.key === "Backspace" && !e.altKey) || (e.altKey && e.key === "ArrowUp")) {
       e.preventDefault();
       goUp();
@@ -538,12 +608,15 @@
   const stop = (call: () => Promise<void>) => () =>
     call().catch((e) => (notice = `Could not stop: ${e}`));
 
-  const showingResults = $derived(searching && query !== "");
+  const showingResults = $derived((searching && query !== "") || dupesOpen);
+  /** The hits on screen: the duplicates' (set by set) or the search's. */
+  const resultHits = $derived<Hit[]>(dupesOpen ? (dupes ? flatten(dupes) : []) : (found?.hits ?? []));
+  const headers = $derived(dupes ? dupeHeaders(dupes) : new Map<number, string>());
   /** Display orders, for Shift ranges and Ctrl+A. */
   const order = $derived(listing?.items.map((i) => i.name) ?? []);
-  const hitOrder = $derived(found?.hits.map(hitId) ?? []);
+  const hitOrder = $derived(resultHits.map(hitId));
   const selectedItems = $derived(listing?.items.filter((i) => sel.ids.has(i.name)) ?? []);
-  const selectedHits = $derived(found?.hits.filter((h) => hitSel.ids.has(hitId(h))) ?? []);
+  const selectedHits = $derived(resultHits.filter((h) => hitSel.ids.has(hitId(h))));
   const selectedCount = $derived(showingResults ? selectedHits.length : selectedItems.length);
   const selectedItem = $derived(selectedItems.length === 1 ? selectedItems[0] : null);
   const selectedHit = $derived(selectedHits.length === 1 ? selectedHits[0] : null);
@@ -565,6 +638,7 @@
   function tagsChanged() {
     load(nav, scroll, true);
     if (searching) runSearch(true);
+    if (dupesOpen) runDupes(true);
   }
 
   const footerHint = $derived(
@@ -590,6 +664,7 @@
       if (status?.indexing && !run.busy) apply({ type: "start", hint: "Indexing…" });
       else if (status?.configWarning) run = { ...run, hint: status.configWarning };
     });
+    api.revealMenuLabel().then((l) => (revealLabel = l)).catch(() => {});
     load(nav);
     return () => unlisten.forEach((u) => u.then((f) => f()));
   });
@@ -612,6 +687,9 @@
     onShowHidden={toggleShowHidden}
     {searching}
     onSearch={() => (searching ? closeSearch() : openSearch())}
+    dupes={dupesOpen}
+    dupesOff={view !== "files"}
+    onDupes={() => (dupesOpen ? closeDupes() : openDupes())}
     {tagsOpen}
     onTags={() => (tagsOpen = !tagsOpen)}
   />
@@ -627,10 +705,56 @@
       note={found?.truncated ? "showing first 1000" : ""}
       onClose={closeSearch}
     />
+  {:else if dupesOpen}
+    <DupeBar bind:asList {scope} note={dupes ? dupesNote(dupes) : ""} onClose={closeDupes} />
   {/if}
   <div class="body">
     <main>
-      {#if showingResults}
+      {#if dupesOpen}
+        {#if dupes?.sets.length && !asList}
+          <DupeTiles
+            hits={resultHits}
+            headers={headers}
+            {view}
+            {scope}
+            selected={hitSel.ids}
+            onSelect={selectHit}
+            onBand={bandSelect}
+            onClear={clearSelection}
+            onOpen={openHit}
+            onScroll={() => (menu = null)}
+            onDragOut={dragHit}
+            onMenu={showMenu}
+            {urls}
+            {extras}
+            {chosen}
+            onSlot={pickSlot}
+            onVisible={(r) => {
+              visible = r;
+              askThumbs();
+            }}
+          />
+        {:else if dupes?.sets.length}
+          <ResultList
+            hits={resultHits}
+            {headers}
+            {scope}
+            selected={hitSel.ids}
+            onSelect={selectHit}
+            onBand={bandSelect}
+            onClear={clearSelection}
+            onOpen={openHit}
+            onDragOut={dragHit}
+            onMenu={showMenu}
+          />
+        {:else if dupesError}
+          <p class="empty error">Could not find duplicates: {dupesError}</p>
+        {:else if dupes}
+          <p class="empty">{NO_DUPES}</p>
+        {:else}
+          <p class="empty">Looking for duplicates…</p>
+        {/if}
+      {:else if showingResults}
         {#if found?.hits.length && !asList}
           <TileGrid
             items={found.hits}
@@ -743,6 +867,7 @@
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => (menu = null)} />
 {/if}
+<InfoBox />
 
 <style>
   .app {

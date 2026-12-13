@@ -1,6 +1,7 @@
 // Types and calls for the Tauri commands and events (see app/src-tauri/src/{browse,commands,indexer}.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { createInfoCache } from "./infocache";
 
 export type View = "models" | "files";
 
@@ -68,6 +69,12 @@ export type Hit = Item & {
 /** `path` is the scope actually searched (it falls back when a folder vanished). */
 export type Found = { path: string[]; hits: Hit[]; truncated: boolean };
 
+/** Copies of one content: `size` is the total size of the members. */
+export type DupeSet = { size: number; hits: Hit[] };
+
+/** Duplicate archives below `path` (the scope actually used), largest set first; `truncated`: the limit cut sets off. */
+export type Duplicates = { path: string[]; sets: DupeSet[]; truncated: boolean };
+
 export type RootInfo = { id: number; name: string; path: string; missing: boolean };
 
 export type Status = {
@@ -127,9 +134,29 @@ export const listFolder = (view: View, path: string[], showHidden: boolean) =>
 export const locate = (from: View, path: string[], to: View) => invoke<string[]>("locate", { from, path, to });
 /** Open a file in its Windows app (extracted to a temp folder first if it is in an archive). */
 export const openFile = (view: View, path: string[], name: string) => invoke<void>("open_file", { view, path, name });
+/** Open the OS file manager on the folder holding the item, with it selected. */
+export const reveal = (view: View, path: string[], name: string) => invoke<void>("reveal", { view, path, name });
+/** The Reveal menu entry's text for this OS ("Reveal in Explorer", "… in Finder", "… in File System"). */
+export const revealMenuLabel = () => invoke<string>("reveal_menu_label");
 /** The folders and files below `path` whose names match `query`. */
 export const search = (view: View, path: string[], query: string, mode: SearchMode, caseSensitive: boolean, showHidden: boolean) =>
   invoke<Found>("search", { view, path, query, mode, caseSensitive, showHidden });
+/** The archives below `path` (Files view) that have a copy with the same content, grouped per content. */
+export const findDuplicates = (path: string[], showHidden: boolean) => invoke<Duplicates>("find_duplicates", { path, showHidden });
+/** One row of a folder's tag section: how many of its mesh files have the tag. */
+export type TagCount = { kind: TagKind; name: string; count: number };
+
+/** What a folder holds: its mesh files (what the tile counts), their size in bytes, and the tags on them. */
+export type FolderInfo = { files: number; bytes: number; tags: TagCount[] };
+
+/** The folder `name` listed at `path` (`name === ""` is that folder), asked for when the pointer rests on it. */
+export const folderInfo = (view: View, path: string[], name: string, showHidden: boolean) =>
+  invoke<FolderInfo>("folder_info", { view, path, name, showHidden });
+/** `folderInfo` answers kept until an index run or a tag / hide edit; see `infocache.ts`. */
+export const infoCache = createInfoCache(folderInfo);
+/** A tag or hide edit may change the info boxes: forget their answers once it is done (also when it failed part-way). */
+const edited = <T>(p: Promise<T>): Promise<T> => p.finally(() => infoCache.invalidate());
+
 export const status = () => invoke<Status>("status");
 export const addFolder = (path: string) => invoke<RootInfo>("add_folder", { path });
 /** Rescan the folder at `path` (everything at the library root). */
@@ -157,13 +184,13 @@ export type NodeTags = {
 
 export const nodeTags = (view: View, path: string[], name: string) => invoke<NodeTags>("node_tags", { view, path, name });
 export const addTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("add_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("add_tag", { view, path, name, kind, tag }));
 export const removeTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("remove_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("remove_tag", { view, path, name, kind, tag }));
 export const hideTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("hide_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("hide_tag", { view, path, name, kind, tag }));
 export const unhideTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  invoke<void>("unhide_tag", { view, path, name, kind, tag });
+  edited(invoke<void>("unhide_tag", { view, path, name, kind, tag }));
 export const allTags = () => invoke<Tag[]>("all_tags");
 
 /** An item: `name` in the folder at `path` (`name === ""` is that folder). */
@@ -177,7 +204,7 @@ export type EditResult = { changed: number; skipped: number };
 
 export const nodesTags = (view: View, targets: Target[]) => invoke<TargetTags[]>("nodes_tags", { view, targets });
 export const editTags = (view: View, targets: Target[], op: EditOp, kind: TagKind, tag: string) =>
-  invoke<EditResult>("edit_tags", { view, targets, op, kind, tag });
+  edited(invoke<EditResult>("edit_tags", { view, targets, op, kind, tag }));
 
 export const beginDrag = (view: View, targets: Target[], showHidden: boolean) => invoke<DragInfo>("begin_drag", { view, targets, showHidden });
 export const extractTo = (view: View, targets: Target[], dest: string, showHidden: boolean) =>
@@ -192,4 +219,7 @@ export const onExtractProgress = (cb: (p: ExtractProgress) => void): Promise<Unl
 export const onExtractDone = (cb: (d: ExtractDone) => void): Promise<UnlistenFn> =>
   listen<ExtractDone>("extract-done", (e) => cb(e.payload));
 export const onIndexDone = (cb: (d: IndexDone) => void): Promise<UnlistenFn> =>
-  listen<IndexDone>("index-done", (e) => cb(e.payload));
+  listen<IndexDone>("index-done", (e) => {
+    infoCache.invalidate();
+    cb(e.payload);
+  });

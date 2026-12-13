@@ -35,3 +35,29 @@ pub fn library(dir: &Path) -> AppState {
     resolvestore::index_all(&mut conn, &ListOptions::default(), &mut |_| {}).unwrap();
     AppState::open(home).unwrap()
 }
+
+/// A zip holding the given files.
+pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// Like `library`, but `<dir>/lib/Vol/<rel>` holds the given files (zips and the like).
+pub fn library_of(dir: &Path, files: &[(&str, &[u8])]) -> AppState {
+    for (rel, body) in files {
+        let p = dir.join("lib/Vol").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut conn = db::open(&home.join("index.db")).unwrap();
+    scanstore::add_root(&conn, &dir.join("lib/Vol")).unwrap();
+    resolvestore::index_all(&mut conn, &ListOptions::default(), &mut |_| {}).unwrap();
+    AppState::open(home).unwrap()
+}

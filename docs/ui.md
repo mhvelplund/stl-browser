@@ -14,6 +14,9 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
     struck-through eye while they are left out). Its hover text is "Show hidden items" / "Hide hidden items". It is off by
     default and remembered; see [Hidden items](features.md#hidden-items).
   - **Search** is a magnifying glass, `aria-pressed` while the bar is open.
+  - **Find duplicates** (two overlapping squares) follows Search, `aria-pressed` while duplicate results are shown. It
+    is disabled in the Models view with the hover text "Find duplicates works in the Files view"; see
+    [Find duplicates](features.md#find-duplicates).
   - **Tags** shows or hides the tag panel.
   - **Rescan** is the 🗘 glyph (U+1F5D8, in "Segoe UI Symbol"). Its label is "Rescan folder" inside a folder and
     "Rescan all" at Library.
@@ -29,11 +32,15 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   - the `tag:`, `supported:` and `hidden:` completion list (the flag terms offer `yes` and `no`).
 
   Esc closes it, and clicking the glass again closes it too.
+- **Duplicates bar** (`DupeBar.svelte`), instead of the search bar while duplicates are shown: the label "Duplicate
+  archives", the scope, the truncation note, the list/tile toggle and a close button. The results are `DupeTiles.svelte`
+  (tiles, one section per set under a header such as `3 copies · 1.5 MB`; not virtualized, the rubber band and the
+  visible range come from the DOM) or `ResultList` with its `headers` prop (header rows before each set).
 - **Title row:** the folder name (or "Library") and `folderSummary` counts.
 - **Main area:** a virtualized `TileGrid`, or in search the result grid or the compact `ResultList`. Beside it is the
   `<aside>` tag panel (`TagPanel.svelte`, about 260 px). The grid reflows by itself because it binds `clientWidth`.
 - **Empty states:** with no roots, "No folders yet" with an Add folder button. An empty folder shows "This folder is
-  empty". A search with no hits shows "No matches".
+  empty". A search with no hits shows "No matches"; duplicates with none show "No duplicates" ("Looking for duplicates…" while they load).
 - **Status bar** (`StatusBar.svelte`):
   - left: "<n> folders indexed · <models> models · <files> files", with a warning when a root is missing (the paths are
     in its `title`);
@@ -44,7 +51,8 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 
   Results stay until the next selection.
 - **Context menu** (`ContextMenu.svelte`), on a tile or a hit:
-  - **Open**, **Extract to…**, **Rescan** (folders), and **Use as folder thumbnail** (image or mesh files, in listings
+  - **Open**, **Extract to…**, **Reveal in Explorer** (Finder on macOS, File System elsewhere; also on locked items),
+    **Rescan** (folders), and **Use as folder thumbnail** (image or mesh files, in listings
     only), then **Hide** or **Unhide** (the selection, or the right-clicked item; "Unhide" when every item is hidden
     itself, through `edit_tags` with kind `hidden`);
   - with several items selected, only Extract to… and Hide / Unhide.
@@ -58,12 +66,21 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   reports the visible index range for thumbnail requests. Revealing a tile re-applies when the layout settles (a
   scrollbar appearing drops a column) until the user scrolls.
 - **`Tile`:**
-  - a button with `title` = the real paths, one per line;
+  - a button with `title` = the real paths, one per line, for files and padlock items; a folder-like item has no `title`
+    and opens the info box instead (`InfoBox`, below);
   - square art (`TileArt`), a badge top-left (the archive format, or `MODEL`), the name (ellipsis) and `subtitle()`;
   - with more than one carousel slot: ‹ › buttons on hover/focus and a `k / n` chip. The arrows don't select or open the
     tile;
   - a **hidden item** (`item.hide` set, listed because Show hidden is on or found by `hidden:`) is dimmed to 45 %
     opacity (the tile's button, or the result row) and carries the hidden dot.
+- **`InfoBox`:** the folder info box (see [Folder info box](features.md#folder-info-box)), mounted once in
+  `+page.svelte`. A `position: fixed` popover like the `TagDots` one (`--bar` background, `--ctl-line` border, tokens
+  only, `pointer-events: none`): the real paths, a `--line` rule, the summary, another rule and the tag rows in a
+  two-column grid (a dot in `--tag-<kind>` / `--tag-hidden`, the name, `× n`), then `+k more`. Tiles (`Tile`, also in
+  `DupeTiles`) and result rows (`ResultList`) ask for it with the `infoHover` action (`infohover.ts`, which holds the
+  rest timer and the close events and tells the one box what to show); the page gives them the view, Show hidden and the
+  listing path as Svelte context (`INFO_CONTEXT`), and a hit brings its own `parent`. The box is placed hidden, measured,
+  then shown (`place`), so it doesn't flash at the corner. Answers come through `api.infoCache`.
 - **`TileArt`:** a composite is a CSS 2×2 grid, and a pic (or a file's own `sub` picture) is one `<img>`
   (`object-fit: contain`, `draggable="false"`). An id with no url yet shows a pulsing skeleton. A `null` url, or no
   slot, shows `KindIcon`. While the pointer rests on a tile showing a mesh still (`hover` from `Tile`), the turntable
@@ -100,7 +117,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 - Backspace or Alt+Up goes up. Alt+Left goes back (Back restores the scroll position). The mouse Back button (button 3)
   goes up: `mousedown` and `mouseup` are prevented so the WebView doesn't navigate. Button 4 is left alone.
 - Ctrl+A selects all shown items. Esc closes the menu, then the completion list, then search, then clears the
-  selection.
+  selection (and a second Esc closes the duplicates).
 - Global keys are ignored while focus is in an input.
 - A drag starts after 6 px with the primary button held (`dragstart.ts`).
 
@@ -116,7 +133,10 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `carousel.ts` | Slots from an item (and a file's own extra pictures), stepping, slot keys, and high/low thumbnail requests from the visible range |
 | `spin.ts` | The turntable strip's url for a mesh still, frame count and hover delay |
 | `dragstart.ts` | The 6 px drag threshold |
+| `info.ts` | Folder info box text and layout: `formatMB`, `summary`, `tagRows` (kind / count / name order, 8-row cap, `moreLabel`), `rowLabel`, the 500 ms `REST_MS` and `movedAway` jitter test, `place` (box position and flipping) |
+| `infocache.ts` | The `folder_info` answers per (view, path, name, Show hidden), `invalidate()`, and dropping answers that were in flight at an invalidation |
 | `search.ts` | Highlight runs from char marks (`Array.from`), the relative "where" path, the scope label |
+| `dupes.ts` | Duplicate results: set headers (`N copies · size`), human sizes, flattening sets to hits, the truncation note |
 | `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited, hide)`: one `{ kind, inherited }` per kind, solid wins, a last hidden dot) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`), the Hidden checkbox and menu (`hideState`, `hideFrom`, `hideEntry`) |
 | `tagcomplete.ts` | `tag:`, `supported:` and `hidden:` completion: the term under the caret, matching names or `yes`/`no`, replacement |
 | `dragrun.ts` | The status-bar line for a drag that left items out (locked or too long, and hidden files) |
@@ -153,7 +173,7 @@ runtime.
 
 Wrap every access in try/catch.
 
-- `results-as-list`: search results as the compact list instead of tiles.
+- `results-as-list`: search and duplicate results as the compact list instead of tiles.
 - `tagPanel`: the tag panel is open.
 - `showHidden`: Show hidden is on (hidden items are listed, dimmed). Off when absent.
 
@@ -166,8 +186,11 @@ Some strings are pinned by tests or by the design, so change them with care:
 - the panel title `N items`, the checkbox "Hidden" (hidden items) and the section heading "Removed tags" (hidden tags);
 - the Show hidden hover texts "Show hidden items" / "Hide hidden items", and the notes "N hidden files left out of the
   drag (Show hidden is off)" and "· N hidden files left out (Show hidden is off)" after an extraction;
+- the info box: `N files · X.X MB` (`1 file`, `0 files · 0 MB`, `< 0.1 MB`), `…` while loading, the rows `Supported` and
+  `Hidden`, `× n`, and `+k more`;
 - the faded pill tooltip `k of N`;
 - the skip hint `N items share a folder with another item and are skipped`;
 - the footer `N selected`;
 - the picker title `Extract N items to`;
-- `showing first 1000`.
+- `showing first 1000`;
+- `No duplicates`, `Looking for duplicates…`, `N copies · <size>` and the disabled button's "Find duplicates works in the Files view".

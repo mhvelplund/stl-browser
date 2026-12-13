@@ -100,6 +100,11 @@ when a review defers them.
 - **Swapped mouse buttons** have not been tested with the OLE key state.
 - **Opening an archive member blocks its command** until the member is extracted, shows only "Opening …", and can't be
   stopped.
+- **Reveal can't go inside archives on macOS and other targets:** Finder and the Linux file managers show the archive
+  on disk, not the member. On Windows an archive nested in a zip is revealed as a member of the outer zip, and
+  whether Explorer parses paths inside 7z and RAR files depends on the Windows build (otherwise the archive on disk is
+  revealed). Reveal waits for Explorer on its own thread but gives no progress, and an item whose real path is gone
+  (stale index) only reports the error.
 - **Files opened from archives stay in `%TEMP%`** until the next app start, and one still open in its app then isn't
   deleted.
 
@@ -136,8 +141,6 @@ when a review defers them.
 
 ## Hidden items
 
-- **Folder hover counts (issue #26) must use the hidden-aware counts** (`Hide::counts`, `AppState::hide`), not
-  `ViewTree::counts`, or a folder's hover would count items that Show hidden leaves out.
 - **Opening a `hidden:` hit that is itself hidden** closes search and lists the deepest visible folder above it while
   Show hidden is off, because a hidden folder along a path counts as missing.
 - **The prefix rule is textual:** a folder named with a `!` is cut at it like an archive boundary, which can only hide
@@ -145,6 +148,33 @@ when a review defers them.
 - **No test drives the UI**: the toolbar toggle, the dimmed look, the dot, the checkbox and the status-bar notes were
   checked by type check and the pure-module tests only.
 - **Open file** (`open_file`) ignores Show hidden: an explicit target is always opened.
+
+## Find duplicates
+
+- **Not byte-identical checked.** A duplicate is the same multiset of `(size, CRC32)` of the direct members, so member
+  paths are ignored by design: two archives with the same files in different folders match, and a CRC32 collision
+  (unlikely with the size alongside) would too. The result shows the member count and total size, not a comparison.
+- **Archives that can't be compared are silent:** empty archives, archives of zero-byte files and archives with a
+  non-empty member that has no CRC (some 7z) never show as duplicates, and nothing says they were left out.
+- **A set's size is the total of its members**, not the size of the archive files (which differ for re-packed copies).
+- **Models view isn't supported;** the button is disabled there.
+- **The first run reads every entry** (one query over `entries`, grouped in memory) while holding the DB connection, so
+  other commands wait for it on a very large index. Later runs use the cache until the next index run.
+- **Case-variant folders** that merge into one Files-view node keep the first node key, so an archive that only exists
+  under the other spelling is not matched to its node.
+- **No test drives the UI**: the button, `DupeBar`, `DupeTiles` and the result headers were checked by type check, a
+  production build and the pure-module tests only.
+
+## Folder info box
+
+- **It walks the subtree on every first hover** (a whole library at the root volume), with one `Inherited` push per
+  folder. The answer is cached in the UI, but not in the backend, and an index run or tag edit clears it.
+- **A file without an indexed size adds nothing** to the size, with no hint in the box.
+- **Mouse only:** the box opens on pointer rest, not on keyboard focus.
+- **It stays where the pointer first rested** while the pointer moves inside the same tile.
+- **A failed or vanished folder shows only its paths**, with no error text.
+- **No test drives the UI:** the rest delay, closing, placement and the box itself were checked by type check, a
+  production build and the pure-module tests (`info.ts`, `infocache.ts`) only. `infohover.ts` (DOM events) has no test.
 
 ## Ideas not built yet
 

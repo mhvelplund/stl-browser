@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import type { Hit } from "./api";
+  import { infoHover, INFO_CONTEXT, type HoverTarget, type InfoContext } from "./infohover";
   import { listHits, type Rect } from "./band";
   import { bandGesture } from "./bandgesture";
   import { press, shouldStart, type Press } from "./dragstart";
@@ -18,8 +20,11 @@
     onOpen,
     onDragOut,
     onMenu,
+    headers,
   }: {
     hits: Hit[];
+    /** Duplicate results: a header row before the hit at each index. */
+    headers?: Map<number, string>;
     scope: string[];
     /** The selected hits' `hitId`. */
     selected: ReadonlySet<string>;
@@ -34,12 +39,25 @@
     onMenu: (h: Hit, x: number, y: number) => void;
   } = $props();
 
+  const ctx = getContext<InfoContext | undefined>(INFO_CONTEXT);
+  /** Folder rows open an info box once the pointer rests; files and locked archives keep the path tooltip. */
+  const infoTarget = (h: Hit) => (): HoverTarget | null =>
+    h.openable && ctx ? { view: ctx.view(), path: h.parent, name: h.name, real: h.real, showHidden: ctx.showHidden() } : null;
+
   let pressed: Press = null;
   let el: HTMLUListElement | undefined = $state();
   let box = $state<Rect | null>(null);
 
   /** Rows are equal height; measured from the first one (its top includes the list's padding). */
   function rowHits(r: Rect): string[] {
+    if (headers) {
+      // headers break the equal spacing: measure each row
+      const out: string[] = [];
+      for (const li of el?.querySelectorAll<HTMLElement>("li[data-i]") ?? []) {
+        if (li.offsetTop + li.offsetHeight > r.y0 && li.offsetTop < r.y1) out.push(hitId(hits[Number(li.dataset.i)]));
+      }
+      return out;
+    }
     const first = el?.querySelector<HTMLElement>("li:not(.band)");
     if (!first) return [];
     return listHits(r, hits.length, first.offsetHeight, first.offsetTop).map((i) => hitId(hits[i]));
@@ -82,15 +100,17 @@
   onpointerup={band.up}
   onpointercancel={band.cancel}
 >
-  {#each hits as h (hitId(h))}
-    <li>
+  {#each hits as h, i (hitId(h))}
+    {#if headers?.has(i)}<li class="head" aria-hidden="true">{headers.get(i)}</li>{/if}
+    <li data-i={i}>
       <button
         type="button"
         class="row"
         class:selected={selected.has(hitId(h))}
         class:dim={h.hide !== null}
         aria-pressed={selected.has(hitId(h))}
-        title={h.real.join("\n")}
+        title={h.openable ? undefined : h.real.join("\n")}
+        use:infoHover={infoTarget(h)}
         onclick={(e) => onSelect(h, mods(e))}
         ondblclick={() => onOpen(h)}
         onkeydown={(e) => key(h, e)}
@@ -119,6 +139,12 @@
     pointer-events: none;
     border: 1px solid var(--sel-line);
     background: color-mix(in srgb, var(--sel-line) 18%, transparent);
+  }
+  .head {
+    padding: 14px 10px 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
   }
   .list {
     position: relative;

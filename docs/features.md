@@ -275,6 +275,30 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
   an archive (`export.rs` `openable`).
 - Opening is refused during an index run. A second double-click while a file is still being extracted is ignored.
 
+## Reveal in Explorer / Finder / File System
+
+Right-click → **Reveal in Explorer** (Windows), **Reveal in Finder** (macOS) or **Reveal in File System** (other
+targets; the text comes from `reveal_menu_label`, not the user agent) opens the OS file manager on the folder that holds
+the item, with the item selected (`reveal.rs`, command `reveal`).
+
+- **Which items:** one tile or search hit; not offered on a multi-selection. Locked archives are included (the archive
+  is on disk). Models-view nodes (model, group, variant, part, images, docs) use their real path, the common folder of
+  what they hold, like files and folders do. The command looks the node up by view, folder path and name (like
+  `open_file`), so a stale name is an error ("Could not reveal: …" in the status bar). It works during an index run,
+  from the old views.
+- **Several real paths:** a merged folder with several real paths opens one window per real path. Paths that lead to the
+  same place are opened once (case-insensitive).
+- **Windows:** `reveal_candidates` turns a real path (`D:\x\Pack.rar!Inner/model.zip!folder/body.stl`) into shell
+  paths, deepest first: every `!` and `/` after the disk part becomes `\` (`…\Pack.rar\Inner\model.zip\folder\body.stl`),
+  then cut back one archive level at a time down to the archive on disk. A `!` only counts as an archive boundary after an
+  archive name (as in `disk_part`); a trailing `/` or `!` of a folder is ignored. Each candidate goes through
+  `SHParseDisplayName` and `SHOpenFolderAndSelectItems` (selecting the item in its parent); the first the shell accepts
+  wins. (`tauri_plugin_opener::reveal_item_in_dir` canonicalizes paths, so it can't go inside a zip.) Explorer browses
+  zips; a file or folder inside a zip is revealed in place, a member of an archive nested in a zip falls back to the
+  nested archive selected in its folder. Each window runs on its own thread with COM initialised (apartment-threaded).
+- **macOS and other targets:** the file or archive on disk is revealed with `tauri_plugin_opener::reveal_item_in_dir`;
+  Finder and other file managers can't browse into archives. One window per distinct file on disk.
+
 ## Search
 
 - **Scope:** the folder open when the search bar opened, and everything below it, never the folder itself. If the
@@ -300,6 +324,81 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
   selected and scrolled into view, and right-click → Open still opens it. Hits are tiles by default, and a button
   switches to a compact list (remembered).
 - **Tag terms:** see [Tags](#tags). `supported:yes|no` and `hidden:yes|no` are flag terms.
+
+## Find duplicates
+
+Finds archives with the same content under different names (the same zip imported twice). It is a toolbar button next
+to Search that behaves like a search: the results replace the grid, as tiles or the compact list, with the same open,
+drag, extract, tag and hide actions.
+
+- **What counts as a duplicate** (`stl_core::vtree::dupes`): two archives whose *direct members* have the same
+  multiset of `(size, CRC32)`. Member paths, archive names and folders don't count, and the CRCs are of the
+  uncompressed data, so a renamed copy, a re-packed copy (other compression) or the same files as zip and rar match.
+  Outer archives and nested archives both take part; a nested archive is one direct member of its parent (with its own
+  size and CRC) and an archive of its own, so an inner archive that was copied somewhere else is found, and two outer
+  archives holding the same inner archive next to different files are not duplicates.
+- **Left out** (too weak or nothing to compare): archives without a member of size > 0 with a CRC (empty archives and
+  archives of zero-byte files); archives where any non-empty member has no CRC (some 7z); locked archives, folders of
+  loose files and sources that failed to list (they have no entries).
+- **Nested sets under duplicate parents are suppressed:** a set whose every copy lies inside a copy of one same other
+  set (just the inner archives of duplicated outer archives) is not shown. This is judged on the copies in scope and
+  visible, so an inner copy elsewhere keeps its set.
+- **Data:** no schema change and no hashing of archives. `stl_index::dupes::load` reads `entries` once and groups them
+  into archives (an archive's members are the entries whose `chain` is its own plus one); `AppState::dupes` keeps the
+  archives and the groups, built on the first use and valid for the views they were built for, so an index run
+  replaces them with the views.
+- **Scope:** like search, the folder open when the button was pressed and everything below it, never the folder itself,
+  with the same fallback to the deepest existing folder (`Duplicates.path`). A set shows when two or more copies are in
+  scope, and only those are listed. The command (`find_duplicates`) always reads the Files view; archives are matched
+  to Files-view nodes by node key (`f:<source path>|<path inside>`), and one archive reached twice through an inner
+  root counts once.
+- **Hidden items:** with Show hidden off, hidden archives and archives under hidden items neither count nor show, so a
+  set needs two visible copies. With Show hidden on all count and hidden copies are dimmed (`Item.hide`).
+- **Results:** one section per set, headed `N copies · <size>` (the total size of the members, the same for every
+  copy), largest first, copies by parent path then name. At most `SEARCH_LIMIT` hits, whole sets only (the first set is
+  always listed), with the note "showing first 1000" when sets were left out. Each hit is the archive's own tile
+  (`Hit`, no marks) with its parent path, so open, reveal, drag, Extract to…, tags and Hide work with `(parent, name)`.
+- **Models view:** not supported. The button is disabled there; switching views closes the results.
+- **UI rules:** the results close on navigation (crumb, Up, Back) and view switches, re-run on `index-done`, after a
+  tag edit and when Show hidden flips. Double-clicking a hit opens the archive as a folder and closes the results
+  (Back returns). It is exclusive with the search bar: opening one closes the other. Esc clears the selection, then
+  closes the results.
+
+## Folder info box
+
+Resting the pointer on a folder-like item shows a box with three sections split by lines: the item's real paths, a
+summary (`N files · X.X MB`) and the tags found on its files. Files and padlock items keep the plain path tooltip.
+
+- **Which items:** every folder-like item (volume, collection, group, model, variant, part, `images`, `docs`, folder,
+  archive) in both views, in listings, search results (tiles and list rows) and duplicate results.
+- **What is counted** (`stl_core::vtree::info`, command `folder_info(view, path, name, show_hidden)`; `name == ""` is the
+  folder at `path`): the mesh files at or below the item, exactly the leaves `Counts.files` counts (`model` and `scene`
+  files), so the box's file count equals the tile's `files`. The size is the sum of their `entries.size` (`Info.size`,
+  set from the index; a file without a size adds nothing). It is computed on demand by walking the subtree once, not
+  stored, and not filtered by the shown file endings (like the tile counts).
+- **Hidden items** are skipped with the same rule as listings and counts (`Hide::skips`): with Show hidden off, hidden
+  files and folders are neither counted nor sized, and an item that is hidden itself (a `hidden:` search hit) shows what
+  it holds. With Show hidden on they are counted, and show up as a `Hidden` row.
+- **Tags** are counted per file: a file has the tags it has itself (`visible_own`) plus everything inherited from the
+  folders above it, including those above the hovered item, from the tree root down (`inherited_along`, `Inherited::push`).
+  So the user-override rule of search and dots holds: generated tags of a kind a user-set value above has set are not
+  counted. A tag counts once per file. The flags are rows too: `Supported` (the flag on the file, or from a folder above)
+  and `Hidden` (the file or a folder above is hidden).
+- **Rows:** one row per tag, a dot in the kind's colour, the name and `× n` (the files that have it), in two columns,
+  ordered by kind (user, supported, creator, edition, hidden), then count (most first), then name. At most 8 rows show,
+  followed by a line `+k more` for the rest. With no tagged files there is no third section; with no mesh files the
+  summary reads `0 files · 0 MB`.
+- **Size text** (`info.ts` `formatMB`): decimal megabytes with one decimal (`315.4 MB`), `0 MB` for nothing and
+  `< 0.1 MB` for a tiny non-zero sum.
+- **Timing and closing:** the box opens when the pointer has rested on the item for 500 ms (a few pixels of jitter don't
+  restart the wait) and closes on leave, press, scroll, wheel, key, context menu, drag start and window blur, and while
+  the pointer is over the tile's tag dots (which have their own popover). It never takes the pointer. Until the answer
+  arrives the summary reads `…`; if the answer fails (the folder vanished) the paths stay and nothing else shows. It
+  opens beside the pointer and flips or slides to stay inside the window.
+- **Answers are cached in the UI** per (view, listing path, name, Show hidden) (`infocache.ts`) and forgotten on
+  `index-done` and after any tag or hide edit (`add_tag`, `remove_tag`, `hide_tag`, `unhide_tag`, `edit_tags`). An
+  answer that was still on its way at that moment is returned but not kept, and the box drops an answer for an item it
+  no longer shows.
 
 ## Tags
 
@@ -485,7 +584,7 @@ tags the user removed; see [Tags](#kinds).)
 - **Lifetime:** navigation, a view switch and a new query, scope or mode clear the selection. The refresh after a tag
   edit or an index run keeps it, minus items that are gone (`prune`).
 - **Single-item behaviour stays as it is:** plain click, double-click open, the 6 px drag, carousel arrows,
-  right-click, and the one-item tag panel. Open, Rescan and Use as folder thumbnail are single-item only.
+  right-click, and the one-item tag panel. Open, Reveal, Rescan and Use as folder thumbnail are single-item only.
 
 ### Bulk tags
 

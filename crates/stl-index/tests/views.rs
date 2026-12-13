@@ -79,6 +79,20 @@ fn files_view_shows_archive_as_folder() {
 }
 
 #[test]
+fn file_nodes_carry_their_size_in_both_views() {
+    let tmp = tempfile::tempdir().unwrap();
+    kits(&tmp.path().join("Vol"));
+    let conn = indexed(tmp.path(), &["Vol"]);
+    let files = views::files_view(&conn).unwrap();
+    assert_eq!(files.nodes[at(&files, "vol/a/kit/kit/a.stl")].info.size, Some(1));
+    let models = views::models_view(&conn).unwrap();
+    let kit = at(&models, "vol/a/kit");
+    let sizes: Vec<Option<u64>> =
+        models.nodes[kit].children.iter().map(|&c| &models.nodes[c]).filter(|n| n.name == "a.stl").map(|n| n.info.size).collect();
+    assert_eq!(sizes, [Some(1)]);
+}
+
+#[test]
 fn inner_root_volume_aliases_outer_content() {
     let tmp = tempfile::tempdir().unwrap();
     kits(&tmp.path().join("Outer/Vol"));

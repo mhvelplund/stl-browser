@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import type { SvelteMap } from "svelte/reactivity";
   import type { Item, View } from "./api";
+  import { infoHover, INFO_CONTEXT, type HoverTarget, type InfoContext } from "./infohover";
   import { slots, step, type Extras } from "./carousel";
   import { press, shouldStart, type Press } from "./dragstart";
   import { mods, NONE, type Mods } from "./selection";
@@ -50,6 +52,13 @@
   let pressed: Press = null;
   let hover = $state(false);
 
+  const ctx = getContext<InfoContext | undefined>(INFO_CONTEXT);
+  /** Folders open an info box once the pointer rests; files and locked archives keep the path tooltip. */
+  const infoTarget = (): HoverTarget | null =>
+    item.openable && ctx
+      ? { view: ctx.view(), path: "parent" in item ? (item.parent as string[]) : ctx.listPath(), name: item.name, real: item.real, showHidden: ctx.showHidden() }
+      : null;
+
   function pointerMove(e: PointerEvent) {
     if (!shouldStart(pressed, e.clientX, e.clientY, e.buttons)) return;
     pressed = null;
@@ -84,6 +93,7 @@
   class:locked={item.kind === "locked"}
   class:dim={item.hide !== null}
   role="presentation"
+  use:infoHover={infoTarget}
   onpointerenter={() => (hover = true)}
   onpointerleave={() => (hover = false)}
 >
@@ -92,7 +102,7 @@
     class="main"
     aria-label={item.name + (item.openable ? ", folder" : "")}
     aria-pressed={selected}
-    title={item.real.join("\n")}
+    title={item.openable ? undefined : item.real.join("\n")}
     onclick={(e) => onSelect(item, mods(e))}
     ondblclick={() => onOpen(item)}
     onkeydown={key}

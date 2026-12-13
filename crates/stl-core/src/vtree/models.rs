@@ -55,6 +55,8 @@ pub struct FileRow {
     pub real: String,
     /// `f:…` key of the entry.
     pub key: String,
+    /// Size in bytes of the entry, when the listing has one.
+    pub size: Option<u64>,
 }
 
 /// A model's asset, in rank order.
@@ -298,6 +300,7 @@ fn fill_model(b: &mut Builder, node: NodeId, files: &[&FileRow], assets: &[&Asse
         let id = leaf(b, parent, &f.name, NodeKind::File, &f.real, &f.key);
         (b.t.nodes[id].info.entry_id, b.t.nodes[id].info.file_kind) = (Some(f.entry_id), Some(f.kind.clone()));
         b.t.nodes[id].info.tags = variant_tags(&f.variant);
+        b.t.nodes[id].info.size = f.size;
     }
 }
 
