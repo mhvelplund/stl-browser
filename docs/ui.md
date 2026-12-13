@@ -44,7 +44,8 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 
   Results stay until the next selection.
 - **Context menu** (`ContextMenu.svelte`), on a tile or a hit:
-  - **Open**, **Extract to…**, **Rescan** (folders), and **Use as folder thumbnail** (image or mesh files, in listings
+  - **Open**, **Extract to…**, **Reveal in Explorer** (Finder on macOS, File System elsewhere; also on locked items),
+    **Rescan** (folders), and **Use as folder thumbnail** (image or mesh files, in listings
     only), then **Hide** or **Unhide** (the selection, or the right-clicked item; "Unhide" when every item is hidden
     itself, through `edit_tags` with kind `hidden`);
   - with several items selected, only Extract to… and Hide / Unhide.

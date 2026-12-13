@@ -127,6 +127,10 @@ export const listFolder = (view: View, path: string[], showHidden: boolean) =>
 export const locate = (from: View, path: string[], to: View) => invoke<string[]>("locate", { from, path, to });
 /** Open a file in its Windows app (extracted to a temp folder first if it is in an archive). */
 export const openFile = (view: View, path: string[], name: string) => invoke<void>("open_file", { view, path, name });
+/** Open the OS file manager on the folder holding the item, with it selected. */
+export const reveal = (view: View, path: string[], name: string) => invoke<void>("reveal", { view, path, name });
+/** The Reveal menu entry's text for this OS ("Reveal in Explorer", "… in Finder", "… in File System"). */
+export const revealMenuLabel = () => invoke<string>("reveal_menu_label");
 /** The folders and files below `path` whose names match `query`. */
 export const search = (view: View, path: string[], query: string, mode: SearchMode, caseSensitive: boolean, showHidden: boolean) =>
   invoke<Found>("search", { view, path, query, mode, caseSensitive, showHidden });

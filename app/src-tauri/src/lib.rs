@@ -2,6 +2,7 @@ mod browse;
 mod commands;
 mod export;
 mod indexer;
+mod reveal;
 mod state;
 mod thumbs;
 #[cfg(test)]
@@ -79,7 +80,9 @@ pub fn run() {
             export::begin_drag,
             export::extract_to,
             export::cancel_extract,
-            export::open_file
+            export::open_file,
+            reveal::reveal,
+            reveal::reveal_menu_label
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

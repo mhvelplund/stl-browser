@@ -100,6 +100,11 @@ when a review defers them.
 - **Swapped mouse buttons** have not been tested with the OLE key state.
 - **Opening an archive member blocks its command** until the member is extracted, shows only "Opening …", and can't be
   stopped.
+- **Reveal can't go inside archives on macOS and other targets:** Finder and the Linux file managers show the archive
+  on disk, not the member. On Windows an archive nested in a zip is revealed as a member of the outer zip, and
+  whether Explorer parses paths inside 7z and RAR files depends on the Windows build (otherwise the archive on disk is
+  revealed). Reveal waits for Explorer on its own thread but gives no progress, and an item whose real path is gone
+  (stale index) only reports the error.
 - **Files opened from archives stay in `%TEMP%`** until the next app start, and one still open in its app then isn't
   deleted.
 
