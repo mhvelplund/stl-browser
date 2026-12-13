@@ -1,3 +1,12 @@
+## v1.6.0 (2026-12-13)
+
+### Feat
+
+- folder info box on hover (files, size, tag counts)
+- find duplicates button, grouped results and docs
+- find duplicate archives (backend)
+- reveal items in Explorer, Finder or the file manager
+
 ## v1.5.0 (2026-12-13)
 
 ### Feat
