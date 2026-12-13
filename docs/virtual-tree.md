@@ -106,7 +106,9 @@ These are written by the resolver and rebuilt on every index, so user data never
   - Groups and models never merge. Clashing models first get the edition or raw name in brackets, then `_N`.
 - **An inner root's volume** shows the children of the node whose real path is that root's folder. In the Models view,
   if the resolver collapsed that folder, it lists the topmost nodes below it instead.
-- **Hovering over any element shows its real path.**
+- **Hovering over any element shows its real path.** A file or a padlock item shows it as a plain tooltip. A folder-like
+  item (volume, collection, group, model, variant, part, `images`, `docs`, folder, archive) shows the
+  [folder info box](features.md#folder-info-box) after a short rest, whose top section is these real paths.
   - Windows separators are used up to the first archive, then `/` inside archives, with `!` at each archive boundary:
     `D:\Models\Vol.1\01. Studio Collection\Grimlax.rar!Grimlax/842_Spiderwalker.zip!842_Spiderwalker_Supported/body.stl`.
   - A merged folder lists each of its real paths, one per line.

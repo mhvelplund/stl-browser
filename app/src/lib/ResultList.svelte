@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import type { Hit } from "./api";
+  import { infoHover, INFO_CONTEXT, type HoverTarget, type InfoContext } from "./infohover";
   import { listHits, type Rect } from "./band";
   import { bandGesture } from "./bandgesture";
   import { press, shouldStart, type Press } from "./dragstart";
@@ -36,6 +38,11 @@
     onDragOut: (h: Hit) => void;
     onMenu: (h: Hit, x: number, y: number) => void;
   } = $props();
+
+  const ctx = getContext<InfoContext | undefined>(INFO_CONTEXT);
+  /** Folder rows open an info box once the pointer rests; files and locked archives keep the path tooltip. */
+  const infoTarget = (h: Hit) => (): HoverTarget | null =>
+    h.openable && ctx ? { view: ctx.view(), path: h.parent, name: h.name, real: h.real, showHidden: ctx.showHidden() } : null;
 
   let pressed: Press = null;
   let el: HTMLUListElement | undefined = $state();
@@ -102,7 +109,8 @@
         class:selected={selected.has(hitId(h))}
         class:dim={h.hide !== null}
         aria-pressed={selected.has(hitId(h))}
-        title={h.real.join("\n")}
+        title={h.openable ? undefined : h.real.join("\n")}
+        use:infoHover={infoTarget(h)}
         onclick={(e) => onSelect(h, mods(e))}
         ondblclick={() => onOpen(h)}
         onkeydown={(e) => key(h, e)}

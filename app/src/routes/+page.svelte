@@ -1,6 +1,6 @@
 <script lang="ts">
   import "#lib/theme.css";
-  import { onMount } from "svelte";
+  import { onMount, setContext } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import * as api from "#lib/api.ts";
@@ -18,6 +18,8 @@
   import { all, band, click, empty, focus, NONE, prune, sameIds, type Mods, type Selection } from "#lib/selection.ts";
   import DupeBar from "#lib/DupeBar.svelte";
   import DupeTiles from "#lib/DupeTiles.svelte";
+  import InfoBox from "#lib/InfoBox.svelte";
+  import { INFO_CONTEXT, type InfoContext } from "#lib/infohover.ts";
   import ResultList from "#lib/ResultList.svelte";
   import SearchBar from "#lib/SearchBar.svelte";
   import StatusBar from "#lib/StatusBar.svelte";
@@ -111,6 +113,9 @@
       // storage unavailable: the choice lasts for this session
     }
   });
+
+  // what the tiles and rows need to ask for a folder's info box (read when the box opens)
+  setContext<InfoContext>(INFO_CONTEXT, { view: () => view, showHidden: () => showHidden, listPath: () => listing?.path ?? nav.path });
 
   /** Flip Show hidden: what is listed or found changes, so reload both, keeping what is still there selected. */
   function toggleShowHidden() {
@@ -862,6 +867,7 @@
 {#if menu}
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => (menu = null)} />
 {/if}
+<InfoBox />
 
 <style>
   .app {

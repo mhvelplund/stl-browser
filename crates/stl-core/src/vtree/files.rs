@@ -33,6 +33,8 @@ pub struct EntryRow {
     pub path: String,
     pub chain: Vec<String>,
     pub locked: bool,
+    /// Size in bytes, when the listing has one.
+    pub size: Option<u64>,
 }
 
 fn badge(file_name: &str) -> String {
@@ -145,6 +147,7 @@ fn add_loose(b: &mut Builder, dir: NodeId, src: &SourceRow, entries: &[&EntryRow
         let id = b.leaf(node, name, NodeKind::File, folder_real(&src.path, &e.path), format!("f:{}|{}", src.path, e.path));
         let info = &mut b.t.nodes[id].info;
         (info.entry_id, info.file_kind) = (Some(e.id), Some(names::kind_of(name).as_str().to_string()));
+        info.size = e.size;
     }
 }
 
@@ -183,6 +186,7 @@ fn add_archive_entries(b: &mut Builder, top: NodeId, src: &SourceRow, entries: &
             let id = b.leaf(node, name, NodeKind::File, real, key);
             let info = &mut b.t.nodes[id].info;
             (info.entry_id, info.file_kind) = (Some(e.id), Some(names::kind_of(name).as_str().to_string()));
+            info.size = e.size;
         }
     }
 }

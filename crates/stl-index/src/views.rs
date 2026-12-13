@@ -105,7 +105,7 @@ pub fn models_view(conn: &Connection) -> Result<Tree, IndexError> {
     }
     {
         let mut st = conn.prepare(&format!(
-            "SELECT x.model_id, x.entry_id, x.name, x.kind, x.part_group, x.variant, e.path, e.chain, s.kind, s.path
+            "SELECT x.model_id, x.entry_id, x.name, x.kind, x.part_group, x.variant, e.path, e.chain, s.kind, s.path, e.size
              FROM model_files x {ENTRY_JOIN} ORDER BY x.model_id, x.id"
         ))?;
         input.files = st
@@ -120,6 +120,7 @@ pub fn models_view(conn: &Connection) -> Result<Tree, IndexError> {
                     variant: r.get(5)?,
                     real: entry_real(&skind, &spath, &chain_of(&chain)),
                     key: format!("f:{spath}|{epath}"),
+                    size: r.get::<_, Option<i64>>(10)?.map(|s| s.max(0) as u64),
                 })
             })?
             .collect::<Result<_, _>>()?;
@@ -189,9 +190,16 @@ pub fn files_view(conn: &Connection) -> Result<Tree, IndexError> {
         .collect::<Result<_, _>>()?
     };
     let entries: Vec<EntryRow> = {
-        let mut st = conn.prepare("SELECT id, source_id, path, chain, locked FROM entries ORDER BY source_id, id")?;
+        let mut st = conn.prepare("SELECT id, source_id, path, chain, locked, size FROM entries ORDER BY source_id, id")?;
         st.query_map([], |r| {
-            Ok(EntryRow { id: r.get(0)?, source_id: r.get(1)?, path: r.get(2)?, chain: chain_of(&r.get::<_, String>(3)?), locked: r.get(4)? })
+            Ok(EntryRow {
+                id: r.get(0)?,
+                source_id: r.get(1)?,
+                path: r.get(2)?,
+                chain: chain_of(&r.get::<_, String>(3)?),
+                locked: r.get(4)?,
+                size: r.get::<_, Option<i64>>(5)?.map(|s| s.max(0) as u64),
+            })
         })?
         .collect::<Result<_, _>>()?
     };
