@@ -6,8 +6,10 @@
   import * as api from "#lib/api.ts";
   import type { ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, View } from "#lib/api.ts";
   import ContextMenu, { type Entry } from "#lib/ContextMenu.svelte";
+  import { dragHint } from "#lib/dragrun.ts";
   import { extractHint } from "#lib/extractrun.ts";
   import { requests, slotKey, slots } from "#lib/carousel.ts";
+  import { hideEntry } from "#lib/tags.ts";
   import { idle, step, type Run, type RunEvent } from "#lib/indexrun.ts";
   import { exportTargets as targetsOf, folderSummary } from "#lib/items.ts";
   import { hitId, whereShort } from "#lib/search.ts";
@@ -79,6 +81,33 @@
     }
   }
 
+  /** Hidden items listed (dimmed) instead of left out; remembered in this browser, off by default. */
+  let showHidden = $state(readShowHidden());
+
+  function readShowHidden(): boolean {
+    try {
+      return localStorage.getItem("showHidden") === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  $effect(() => {
+    const v = showHidden ? "1" : "0";
+    try {
+      localStorage.setItem("showHidden", v);
+    } catch {
+      // storage unavailable: the choice lasts for this session
+    }
+  });
+
+  /** Flip Show hidden: what is listed or found changes, so reload both, keeping what is still there selected. */
+  function toggleShowHidden() {
+    showHidden = !showHidden;
+    load(nav, scroll, true);
+    if (searching) runSearch(true);
+  }
+
   /** The tag side panel open; remembered in this browser. */
   let tagsOpen = $state(readTagPanel());
 
@@ -142,7 +171,7 @@
   async function load(next: Nav, scrollTo = 0, keepSelection = false, show: string | null = null) {
     const my = ++seq;
     try {
-      const l = await api.listFolder(view, next.path);
+      const l = await api.listFolder(view, next.path, showHidden);
       if (my !== seq) return;
       nav = settle(next, l.path);
       reveal = show;
@@ -193,7 +222,7 @@
     }
     searchTimer = setTimeout(async () => {
       try {
-        const f = await api.search(view, scope, query, mode, caseSensitive);
+        const f = await api.search(view, scope, query, mode, caseSensitive, showHidden);
         if (my !== searchSeq) return;
         found = f;
         scope = f.path;
@@ -392,8 +421,9 @@
   async function dragTargets(targets: Target[]) {
     if (!targets.length) return;
     try {
-      const info = await api.beginDrag(view, targets);
-      if (info.skipped) notice = `${info.skipped} item${info.skipped === 1 ? "" : "s"} left out of the drag (locked, or path too long)`;
+      const info = await api.beginDrag(view, targets, showHidden);
+      const left = dragHint(info);
+      if (left) notice = left;
     } catch (e) {
       notice = `Could not drag: ${e}`;
     }
@@ -412,11 +442,25 @@
     if (typeof dest !== "string") return;
     try {
       extracting = { index: 0, total: 0, name: label };
-      await api.extractTo(view, targets, dest);
+      await api.extractTo(view, targets, dest, showHidden);
     } catch (e) {
       extracting = null;
       notice = `Could not extract: ${e}`;
     }
+  }
+
+  /** Hide or unhide the selected tiles (or hits). With Show hidden off they leave the listing. */
+  async function setHidden(op: "fill" | "remove") {
+    const targets = exportTargets();
+    if (!targets.length) return;
+    try {
+      const r = await api.editTags(view, targets, op, "hidden", "hidden");
+      const what = op === "fill" ? "Hid" : "Unhid";
+      notice = `${what} ${r.changed} item${r.changed === 1 ? "" : "s"}${r.skipped ? ` · ${r.skipped} can't be hidden` : ""}`;
+    } catch (e) {
+      notice = `Could not ${op === "fill" ? "hide" : "unhide"}: ${e}`;
+    }
+    tagsChanged();
   }
 
   /** The right-click menu of a tile, or of a search hit (which offers only Open and Extract).
@@ -429,12 +473,17 @@
     notice = "";
     const targets = exportTargets();
     if (selectedCount > 1) {
-      menu = targets.length ? { x, y, entries: [{ label: "Extract to…", action: () => extract(targets) }] } : null;
+      const many: Entry[] = [{ label: "Extract to…", action: () => extract(targets) }];
+      const h = hideEntry(showingResults ? selectedHits : selectedItems);
+      if (h) many.push({ label: h.label, action: () => setHidden(h.op) });
+      menu = targets.length ? { x, y, entries: many } : null;
       return;
     }
     if (item.kind !== "locked") entries.push({ label: "Open", action: () => (hit ? launchHit(hit) : openItem(item as Item)) });
     if (item.kind !== "locked") entries.push({ label: "Extract to…", action: () => extract(targets) });
+    const h = hideEntry([item]);
     if (hit) {
+      if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
       menu = entries.length ? { x, y, entries } : null;
       return;
     }
@@ -443,6 +492,7 @@
     if (!tile.openable && tile.pics.length && listing?.key) {
       entries.push({ label: "Use as folder thumbnail", action: () => useAsFolderThumb(tile) });
     }
+    if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
     menu = entries.length ? { x, y, entries } : null;
   }
 
@@ -558,6 +608,8 @@
     onView={switchView}
     onAdd={addFolder}
     onRescan={rescan}
+    {showHidden}
+    onShowHidden={toggleShowHidden}
     {searching}
     onSearch={() => (searching ? closeSearch() : openSearch())}
     {tagsOpen}

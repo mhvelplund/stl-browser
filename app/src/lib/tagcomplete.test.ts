@@ -100,3 +100,18 @@ test("applying a flag completion writes supported:value", () => {
   assert.deepEqual(applyCompletion("supported:", sup(""), "yes"), { query: "supported:yes ", caret: 14 });
   assert.deepEqual(applyCompletion("a supported:n b", sup("n", 2, 13), "no"), { query: "a supported:no b", caret: 15 });
 });
+
+const hid = (prefix: string, start = 0, end = 7 + prefix.length) => ({ start, end, prefix, kind: "hidden" as const });
+
+test("a hidden term completes like a supported term, with nothing typed", () => {
+  assert.deepEqual(tagTermAt("hidden:", 7), hid(""));
+  assert.deepEqual(tagTermAt("foo Hidden:n", 12), hid("n", 4, 12));
+  assert.equal(tagTermAt("xhidden:", 8), null);
+  assert.deepEqual(matchTerm([t("user", "yellow")], hid("y")), ["yes"]);
+  assert.deepEqual(matchTerm([], hid("")), ["yes", "no"]);
+});
+
+test("applying a hidden completion writes hidden:value", () => {
+  assert.deepEqual(applyCompletion("hidden:", hid(""), "no"), { query: "hidden:no ", caret: 10 });
+  assert.deepEqual(applyCompletion("a hidden:y b", hid("y", 2, 10), "yes"), { query: "a hidden:yes b", caret: 13 });
+});

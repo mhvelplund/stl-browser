@@ -1,25 +1,28 @@
 <script lang="ts">
-  import type { Tag } from "./api";
+  import type { HideState, Tag } from "./api";
   import TagPill from "./TagPill.svelte";
   import { dotKinds, dotLabel, groupByKind, KIND_LABEL } from "./tags";
 
   let {
     tags,
     inherited = [],
+    hiding = null,
     inline = false,
   }: {
     /** The item's own tags: their kinds get solid dots. */
     tags: Tag[];
     /** Tags from folders above: a kind only they have gets a dotted dot. */
     inherited?: Tag[];
+    /** Hidden items get a dot of their own: solid when hidden itself, dotted when a folder above hides it. */
+    hiding?: HideState;
     /** In a row, not over a tile's art. */
     inline?: boolean;
   } = $props();
 
-  const dots = $derived(dotKinds(tags, inherited));
+  const dots = $derived(dotKinds(tags, inherited, hiding));
   const groups = $derived(groupByKind(tags));
   const inheritedGroups = $derived(groupByKind(inherited));
-  const label = $derived(dotLabel(tags, inherited));
+  const label = $derived(dotLabel(tags, inherited, hiding));
 
   const GAP = 8;
   let host = $state<HTMLElement | null>(null);
@@ -92,6 +95,11 @@
           <span class="pills">{#each ts as t (t.name)}<TagPill tag={t} inherited />{/each}</span>
         </span>
       {/each}
+      {#if hiding}
+        <span class="group">
+          <span class="label">{KIND_LABEL.hidden}{hiding === "inherited" ? " · from above" : ""}</span>
+        </span>
+      {/if}
     </span>
   {/if}
 {/if}
@@ -130,6 +138,9 @@
   .dot.edition {
     background: var(--tag-edition);
   }
+  .dot.hidden {
+    background: var(--tag-hidden);
+  }
   /* inherited only: a dotted ring in the kind's colour round a faint fill, the same 8px */
   .dot.inherited {
     box-sizing: border-box;
@@ -148,6 +159,10 @@
   .dot.inherited.creator {
     color: var(--tag-creator);
     background: color-mix(in srgb, var(--tag-creator) 30%, transparent);
+  }
+  .dot.inherited.hidden {
+    color: var(--tag-hidden);
+    background: color-mix(in srgb, var(--tag-hidden) 30%, transparent);
   }
   .dot.inherited.edition {
     color: var(--tag-edition);

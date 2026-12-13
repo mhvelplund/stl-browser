@@ -109,9 +109,9 @@ impl Inherited {
         next
     }
 
-    /// Everything inherited, sorted by (kind, name).
+    /// Everything inherited, sorted by (kind, name). The Hidden flag isn't a tag; see `is_hidden`.
     pub fn tags(&self) -> Vec<Tag> {
-        let mut all: Vec<Tag> = self.tags.iter().cloned().collect();
+        let mut all: Vec<Tag> = self.tags.iter().filter(|t| t.kind != TagKind::Hidden).cloned().collect();
         all.sort();
         all
     }
@@ -148,6 +148,11 @@ impl Inherited {
         terms.iter().all(|term| {
             self.tags.iter().chain(self.visible(own)).any(|t| &t.name == term && Flag::of_kind(t.kind).is_none())
         })
+    }
+
+    /// Whether a folder above hides what it holds (the walk adds the Hidden flag for hidden folders).
+    pub fn is_hidden(&self) -> bool {
+        self.tags.iter().any(|t| t.kind == TagKind::Hidden)
     }
 
     /// Whether the node, with `own` and what was inherited, has the flag on.
@@ -232,6 +237,10 @@ impl Ctx<'_> {
             if on {
                 return false;
             }
+            // hidden:no is just "not hidden": no look below, no printable file needed
+            if flag == Flag::Hidden {
+                return true;
+            }
             let (mask, any) = self.subtree(t, id);
             let bit = Flag::ALL.iter().position(|&f| f == flag).unwrap_or(0);
             mask & (1 << bit) == 0 && any
@@ -245,7 +254,8 @@ impl Ctx<'_> {
 /// term; with no matcher, a hit is the topmost passing node and the walk doesn't descend into
 /// it, and with neither matcher nor terms there are no hits. `supported:yes` passes a node that
 /// has the flag or inherits it; `supported:no` one with no flag on it, above it or below it that
-/// holds a printable file.
+/// holds a printable file. `hidden:yes` / `hidden:no` pass nodes that are / are not hidden, here
+/// or above.
 #[allow(clippy::too_many_arguments)]
 pub fn search(
     t: &Tree,

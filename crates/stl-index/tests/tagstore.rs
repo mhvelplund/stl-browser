@@ -91,6 +91,26 @@ fn support_only_accepts_the_supported_flag() {
 }
 
 #[test]
+fn hidden_only_accepts_the_hidden_flag_and_is_kept_with_other_tags() {
+    let (_d, conn) = open();
+    let k = keys(&["r:a", "r:b"]);
+    assert!(tagstore::add(&conn, &k, TagKind::Hidden, "secret").is_err());
+    // it is a flag of items, never a generated tag to hide
+    assert!(tagstore::hide(&conn, &k, TagKind::Hidden, "hidden").is_err());
+    tagstore::add(&conn, &k, TagKind::User, "wip").unwrap();
+    tagstore::add(&conn, &k, TagKind::Hidden, " Hidden ").unwrap();
+    let u = tagstore::load(&conn).unwrap();
+    assert_eq!(u.set["r:a"].len(), 2);
+    assert_eq!(u.hidden_items().is_empty(), false);
+    assert!(u.hidden_items().covers("r:a\\x"));
+    tagstore::remove(&conn, &keys(&["r:a"]), TagKind::Hidden, "hidden").unwrap();
+    let u = tagstore::load(&conn).unwrap();
+    assert!(!u.hidden_items().covers("r:a"));
+    assert!(u.hidden_items().covers("r:b"));
+    assert_eq!(u.set["r:a"], vec![Tag { kind: TagKind::User, name: "wip".into(), by_user: true }]);
+}
+
+#[test]
 fn edition_and_empty_are_refused() {
     let (_d, conn) = open();
     let k = keys(&["r:a"]);

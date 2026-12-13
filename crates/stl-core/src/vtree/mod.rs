@@ -3,6 +3,7 @@
 //! See `docs/virtual-tree.md`.
 pub mod export;
 pub mod filter;
+pub mod hide;
 pub mod locate;
 pub mod files;
 pub mod models;
@@ -246,6 +247,11 @@ pub struct Counts {
 /// Counts for every node. Inner-root volumes share children, so the tree is a DAG: each node
 /// is summed once (post-order, memoized, no recursion).
 pub fn counts(t: &Tree) -> Vec<Counts> {
+    counts_skipping(t, &|_, _| false)
+}
+
+/// `counts` with the children `skip(parent, child)` accepts left out of their parents' sums (their own counts are still computed).
+pub fn counts_skipping(t: &Tree, skip: &dyn Fn(&Node, &Node) -> bool) -> Vec<Counts> {
     let mut out: Vec<Option<Counts>> = vec![None; t.nodes.len()];
     let mut stack: Vec<(NodeId, bool)> = vec![(0, false)];
     while let Some((id, expanded)) = stack.pop() {
@@ -264,7 +270,7 @@ pub fn counts(t: &Tree) -> Vec<Counts> {
             files: (n.kind == NodeKind::File && matches!(file_kind, Some("model" | "scene"))) as u32,
             images: (n.kind == NodeKind::Image || (n.kind == NodeKind::File && file_kind == Some("image"))) as u32,
         };
-        for &k in &n.children {
+        for &k in n.children.iter().filter(|&&k| !skip(n, &t.nodes[k])) {
             let k = out[k].unwrap_or_default();
             c.models += k.models;
             c.files += k.files;

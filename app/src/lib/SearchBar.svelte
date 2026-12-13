@@ -142,7 +142,7 @@
       onblur={() => (dismissed = true)}
     />
     {#if open}
-      <ul class="complete" id="tag-complete" role="listbox" aria-label={term?.kind === "supported" ? "Supported" : "Tags"} bind:this={list}>
+      <ul class="complete" id="tag-complete" role="listbox" aria-label={term?.kind === "supported" ? "Supported" : term?.kind === "hidden" ? "Hidden" : "Tags"} bind:this={list}>
         {#each matches as name, i (name)}
           {@const cut = term ? Math.min(term.prefix.length, name.length) : 0}
           <li

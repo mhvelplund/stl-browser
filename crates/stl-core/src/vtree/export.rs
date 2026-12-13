@@ -2,6 +2,7 @@
 //! a view, with relative paths that mirror the view and names Windows can create.
 use std::collections::HashSet;
 
+use super::hide::leaf_count;
 use super::{Node, NodeId, NodeKind, Tree, is_file_kind, numbered};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,31 +24,52 @@ pub struct ExportPlan {
     pub items: Vec<ExportItem>,
     /// Locked archives and files without an entry: never written.
     pub skipped: u32,
+    /// Files of hidden items below the targets that were left out (see `export_plan_hiding`).
+    pub hidden: u32,
 }
 
 /// The plan for `roots` (taken as they are) and everything below them that `include` accepts.
 /// The tree is a DAG (inner-root volumes share children), so a shared subtree is written once
 /// per parent.
 pub fn export_plan(t: &Tree, roots: &[NodeId], include: &dyn Fn(&Node) -> bool) -> ExportPlan {
+    export_plan_hiding(t, roots, include, &|_| false)
+}
+
+/// `export_plan` that also leaves out the nodes `hidden` accepts below the roots, and counts the
+/// files that held back in `ExportPlan::hidden`. The roots are always written, and a root that is
+/// hidden itself (explicitly chosen, say as a `hidden:yes` hit) is written whole.
+pub fn export_plan_hiding(t: &Tree, roots: &[NodeId], include: &dyn Fn(&Node) -> bool, hidden: &dyn Fn(&Node) -> bool) -> ExportPlan {
     let mut plan = ExportPlan::default();
-    let mut stack: Vec<(NodeId, String)> = Vec::new();
-    push_named(t, roots, "", &mut stack, &mut plan);
-    while let Some((id, rel)) = stack.pop() {
+    // (node, its path in the plan, whether hidden nodes below it are left out)
+    let mut stack: Vec<(NodeId, String, bool)> = Vec::new();
+    let mut named = push_named(t, roots, "", &mut plan);
+    stack.extend(named.drain(..).rev().map(|(id, rel)| (id, rel, !hidden(&t.nodes[id]))));
+    while let Some((id, rel, prune)) = stack.pop() {
         let n = &t.nodes[id];
         if is_file_kind(n.kind) {
             plan.items.push(ExportItem { rel, kind: ExportKind::File { entry_id: n.info.entry_id.expect("checked in push_named") } });
             continue;
         }
         plan.items.push(ExportItem { rel: rel.clone(), kind: ExportKind::Dir });
-        let kids: Vec<NodeId> = n.children.iter().copied().filter(|&c| include(&t.nodes[c])).collect();
-        push_named(t, &kids, &format!("{rel}/"), &mut stack, &mut plan);
+        let mut kids: Vec<NodeId> = Vec::new();
+        for &c in &n.children {
+            if !include(&t.nodes[c]) {
+                continue;
+            }
+            if prune && hidden(&t.nodes[c]) {
+                plan.hidden += leaf_count(t, c, include);
+            } else {
+                kids.push(c);
+            }
+        }
+        let named = push_named(t, &kids, &format!("{rel}/"), &mut plan);
+        stack.extend(named.into_iter().rev().map(|(id, rel)| (id, rel, prune)));
     }
     plan
 }
 
-/// Push siblings (in reverse, so they pop in order) under safe, unique names; count the ones
-/// that can't be written.
-fn push_named(t: &Tree, ids: &[NodeId], prefix: &str, stack: &mut Vec<(NodeId, String)>, plan: &mut ExportPlan) {
+/// Give siblings safe, unique names, in order; count the ones that can't be written.
+fn push_named(t: &Tree, ids: &[NodeId], prefix: &str, plan: &mut ExportPlan) -> Vec<(NodeId, String)> {
     let mut taken = HashSet::new();
     let mut named = Vec::new();
     for &id in ids {
@@ -65,7 +87,7 @@ fn push_named(t: &Tree, ids: &[NodeId], prefix: &str, stack: &mut Vec<(NodeId, S
         }
         named.push((id, format!("{prefix}{name}")));
     }
-    stack.extend(named.into_iter().rev());
+    named
 }
 
 const DEVICES: [&str; 22] = [

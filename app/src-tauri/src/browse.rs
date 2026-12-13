@@ -2,12 +2,14 @@
 //! an optional composite (slot 0) and the pictures nested in it.
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use stl_core::vtree::filter::Shown;
+use stl_core::vtree::hide::{HiddenItems, hide_state};
 use stl_core::vtree::search::{Field, Inherited, Matcher, Mode, TagFilter, search as vtree_search};
-use stl_core::vtree::tags::{Tag, UserTags, copy_tags, link_tags, parse_query};
+use stl_core::vtree::tags::{Flag, Tag, UserTags, copy_tags, link_tags, parse_query};
 use stl_core::vtree::{Counts, Node, NodeId, NodeKind, Tree, counts, is_file_kind};
 use stl_thumb::{ThumbKind, thumb_kind};
 use stl_index::scanstore::IndexError;
@@ -15,6 +17,7 @@ use stl_index::views::{files_view, models_view};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[repr(usize)]
 pub enum View {
     Models,
     Files,
@@ -30,6 +33,51 @@ impl ViewTree {
     fn new(tree: Tree) -> Self {
         let counts = counts(&tree);
         ViewTree { tree, counts }
+    }
+}
+
+/// How a listing, search or export treats hidden items (the Hidden flag; not hidden tags).
+pub struct Hide {
+    pub items: HiddenItems,
+    /// Show hidden is on: hidden items are listed, dimmed.
+    pub show: bool,
+    /// The view's counts with the hidden subtrees left out; set when hidden items are left out.
+    pub counts: Option<Arc<Vec<Counts>>>,
+}
+
+impl Hide {
+    /// Nothing is hidden or left out.
+    #[cfg(test)]
+    pub fn none() -> Hide {
+        Hide { items: HiddenItems::default(), show: true, counts: None }
+    }
+
+    /// Hidden items are left out: some are hidden and Show hidden is off.
+    pub fn prunes(&self) -> bool {
+        !self.show && !self.items.is_empty()
+    }
+
+    /// Whether `child` is left out of `parent`'s listing, counts, carousel and walks: it is hidden
+    /// and the parent isn't (what a hidden folder holds is shown with it).
+    pub fn skips(&self, parent: &Node, child: &Node) -> bool {
+        self.prunes() && !self.items.is_hidden(parent) && self.items.is_hidden(child)
+    }
+
+    fn counts<'a>(&'a self, vt: &'a ViewTree) -> &'a [Counts] {
+        self.counts.as_deref().map_or(&vt.counts, |c| c.as_slice())
+    }
+
+    /// `Tree::walk` that stops in front of a hidden folder, as if it didn't exist.
+    pub fn walk(&self, t: &Tree, parts: &[String]) -> (NodeId, usize) {
+        let mut node = 0;
+        for (i, part) in parts.iter().enumerate() {
+            let part = part.to_lowercase();
+            match t.nodes[node].children.iter().find(|&&c| t.nodes[c].name == part) {
+                Some(&c) if !is_file_kind(t.nodes[c].kind) && !self.skips(&t.nodes[node], &t.nodes[c]) => node = c,
+                _ => return (node, i),
+            }
+        }
+        (node, parts.len())
     }
 }
 
@@ -80,6 +128,9 @@ pub struct Item {
     pub pics: Vec<Thumb>,
     /// The chosen slot in `[composite?] ++ pics`.
     pub slot: usize,
+    /// `"own"` when the item is hidden itself, `"inherited"` when a folder above or its real
+    /// path hides it (listed only with Show hidden on, or as a `hidden:` search hit).
+    pub hide: Option<&'static str>,
     /// The item's own effective tags as visible under its ancestors: generated tags of a kind a
     /// folder above set by the user are left out.
     pub tags: Vec<TagView>,
@@ -118,6 +169,11 @@ pub struct NodeTags {
     pub inherited: Vec<InheritedTag>,
     /// Generated tags the user hid on this node.
     pub hidden: Vec<TagView>,
+    /// The Hidden flag (hidden items, not hidden tags): `"own"` when the node is hidden itself,
+    /// `"inherited"` when a folder above or its real path hides it.
+    pub hide: Option<String>,
+    /// The folder (path segments) above that hides it, when there is one.
+    pub hide_from: Option<Vec<String>>,
     /// For a node that shares its folder with the node above, the one to tag instead.
     pub owner: Option<Owner>,
 }
@@ -179,13 +235,21 @@ pub fn locate_node(views: &Views, view: View, path: &[String], name: &str) -> Re
 pub fn node_tags(views: &Views, view: View, path: &[String], name: &str, user: &UserTags) -> Result<NodeTags, String> {
     let t = &views.get(view).tree;
     let at = locate_node(views, view, path, name)?;
+    let items = user.hidden_items();
     let mut inherited = Vec::new();
+    let mut hide_from = None;
     for (id, from) in &at.ancestors {
         for tag in user.effective(&t.nodes[*id]) {
             inherited.push(InheritedTag { tag: TagView::from(&tag), from: from.clone() });
         }
+        if hide_from.is_none() && items.is_hidden(&t.nodes[*id]) {
+            hide_from = Some(from.clone());
+        }
     }
+    let hide = hide_state(&items, &t.nodes[at.id], hide_from.is_some()).map(|h| h.as_str().to_string());
     Ok(NodeTags {
+        hide,
+        hide_from,
         own: tag_views(&user.effective(&t.nodes[at.id])),
         inherited,
         hidden: tag_views(&user.hidden_of(&t.nodes[at.id])),
@@ -294,7 +358,7 @@ fn leaf_thumb(n: &Node) -> Option<(ThumbKind, Thumb)> {
 }
 
 /// The file with this key below `id`, if it has a thumbnail.
-fn find_leaf(t: &Tree, id: NodeId, key: &str) -> Option<(ThumbKind, Thumb)> {
+fn find_leaf(t: &Tree, id: NodeId, key: &str, hide: &Hide) -> Option<(ThumbKind, Thumb)> {
     let mut stack = vec![id];
     while let Some(n) = stack.pop() {
         let node = &t.nodes[n];
@@ -303,29 +367,29 @@ fn find_leaf(t: &Tree, id: NodeId, key: &str) -> Option<(ThumbKind, Thumb)> {
                 return leaf_thumb(node);
             }
         } else {
-            stack.extend(node.children.iter().rev());
+            stack.extend(node.children.iter().rev().filter(|&&c| !hide.skips(node, &t.nodes[c])));
         }
     }
     None
 }
 
 /// The picture saved for folder `id`, if it is still a file below it (`composite` is not one).
-fn chosen_pic(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> Option<(ThumbKind, Thumb)> {
+fn chosen_pic(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -> Option<(ThumbKind, Thumb)> {
     let key = selected.get(&t.nodes[id].key).filter(|k| *k != COMPOSITE)?;
-    find_leaf(t, id, key)
+    find_leaf(t, id, key, hide)
 }
 
 /// The images and meshes below `id` (up to their caps), depth-first in tree order, one per
 /// entry. A folder below with a saved picture stands for itself with just that picture.
-fn nested(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> (Vec<Thumb>, Vec<Thumb>) {
+fn nested(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -> (Vec<Thumb>, Vec<Thumb>) {
     let (mut images, mut meshes, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
-    let mut stack: Vec<NodeId> = t.nodes[id].children.iter().rev().copied().collect();
+    let mut stack: Vec<NodeId> = t.nodes[id].children.iter().rev().copied().filter(|&c| !hide.skips(&t.nodes[id], &t.nodes[c])).collect();
     while let Some(n) = stack.pop() {
         if images.len() >= MAX_IMAGES && meshes.len() >= MAX_MESHES {
             break;
         }
         let node = &t.nodes[n];
-        let found = if is_file_kind(node.kind) { leaf_thumb(node) } else { chosen_pic(t, n, selected) };
+        let found = if is_file_kind(node.kind) { leaf_thumb(node) } else { chosen_pic(t, n, selected, hide) };
         match found {
             Some((kind, th)) => {
                 let (list, cap) = match kind {
@@ -337,7 +401,7 @@ fn nested(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> (Vec<Thum
                     list.push(th);
                 }
             }
-            None if !is_file_kind(node.kind) => stack.extend(node.children.iter().rev()),
+            None if !is_file_kind(node.kind) => stack.extend(node.children.iter().rev().filter(|&&c| !hide.skips(node, &t.nodes[c]))),
             None => {}
         }
     }
@@ -346,12 +410,12 @@ fn nested(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> (Vec<Thum
 
 /// A node's pictures: a file shows itself; a folder its nested images (the hero first if it
 /// lives elsewhere), then its nested meshes. A saved picture deeper down than those comes first.
-fn pics(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> Vec<Thumb> {
+fn pics(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -> Vec<Thumb> {
     let n = &t.nodes[id];
     if is_file_kind(n.kind) {
         return leaf_thumb(n).map(|(_, th)| vec![th]).unwrap_or_default();
     }
-    let (mut images, meshes) = nested(t, id, selected);
+    let (mut images, meshes) = nested(t, id, selected, hide);
     if let (Some(entry_id), Some(key)) = (n.info.hero_entry_id, &n.info.hero_key) {
         if !images.iter().any(|p| p.entry_id == entry_id) {
             images.insert(0, Thumb { entry_id, key: key.clone() });
@@ -359,7 +423,7 @@ fn pics(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> Vec<Thumb> 
         }
     }
     images.extend(meshes);
-    if let Some((_, th)) = chosen_pic(t, id, selected) {
+    if let Some((_, th)) = chosen_pic(t, id, selected, hide) {
         if !images.iter().any(|p| p.entry_id == th.entry_id) {
             images.insert(0, th);
         }
@@ -373,17 +437,17 @@ fn hero_index(n: &Node, pics: &[Thumb]) -> Option<usize> {
 
 /// The one picture a node shows as a cell of its parent's composite: its chosen picture, else
 /// its hero, else its first.
-fn shown_pic(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> Option<Thumb> {
+fn shown_pic(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -> Option<Thumb> {
     let n = &t.nodes[id];
-    let pics = pics(t, id, selected);
+    let pics = pics(t, id, selected, hide);
     let chosen = selected.get(&n.key).and_then(|k| pics.iter().position(|p| &p.key == k));
     chosen.or_else(|| hero_index(n, &pics)).or((!pics.is_empty()).then_some(0)).map(|i| pics[i].clone())
 }
 
 /// `(composite cells, pics, slot)` for one item.
-fn carousel(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> (Vec<Thumb>, Vec<Thumb>, usize) {
+fn carousel(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -> (Vec<Thumb>, Vec<Thumb>, usize) {
     let n = &t.nodes[id];
-    let pics = pics(t, id, selected);
+    let pics = pics(t, id, selected, hide);
     if is_file_kind(n.kind) {
         // a file's own extra pictures (a 3MF's plates and photos) come with its thumbnail;
         // `<its key>#<n>` saves the n-th of them, slot 0 is the file's still
@@ -399,10 +463,10 @@ fn carousel(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> (Vec<Th
         if cells.len() == CELLS {
             break;
         }
-        if is_file_kind(t.nodes[c].kind) {
+        if is_file_kind(t.nodes[c].kind) || hide.skips(n, &t.nodes[c]) {
             continue;
         }
-        if let Some(p) = shown_pic(t, c, selected) {
+        if let Some(p) = shown_pic(t, c, selected, hide) {
             if !cells.iter().any(|x| x.entry_id == p.entry_id) {
                 cells.push(p);
             }
@@ -437,11 +501,11 @@ fn carousel(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> (Vec<Th
 }
 
 /// The tile for node `c`, with its carousel. `inh` is what the folder listing it passes down.
-fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, String>, user: &UserTags, inh: &Inherited) -> Item {
+fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, String>, user: &UserTags, inh: &Inherited, hide: &Hide) -> Item {
     let t = &vt.tree;
     let n = &t.nodes[c];
-    let k = vt.counts[c];
-    let (composite, pics, slot) = carousel(t, c, selected);
+    let k = hide.counts(vt)[c];
+    let (composite, pics, slot) = carousel(t, c, selected, hide);
     let (own, inherited) = inh.split(&user.effective(n));
     Item {
         name: n.name.clone(),
@@ -451,13 +515,14 @@ fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, Stri
         badge: n.info.badge.clone(),
         file_kind: n.info.file_kind.clone(),
         openable: !is_file_kind(n.kind),
-        children: n.children.iter().filter(|&&g| visible(shown, &t.nodes[g])).count() as u32,
+        children: n.children.iter().filter(|&&g| visible(shown, &t.nodes[g]) && !hide.skips(n, &t.nodes[g])).count() as u32,
         models: k.models,
         files: k.files,
         images: k.images,
         composite,
         pics,
         slot,
+        hide: hide_state(&hide.items, n, inh.is_hidden()).map(|h| h.as_str()),
         tags: tag_views(&own),
         inherited: tag_views(&inherited),
     }
@@ -465,8 +530,14 @@ fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, Stri
 
 /// What the folder at `path` (from the root, its own tags included) passes down to what it
 /// holds; the building block for dots, hidden state and folder counts of tags from above.
-pub fn inherited_along(t: &Tree, path: &[String], user: &UserTags) -> Inherited {
-    Inherited::along(t, path, &|id| user.effective(&t.nodes[id]))
+pub fn inherited_along(t: &Tree, path: &[String], user: &UserTags, hide: &HiddenItems) -> Inherited {
+    Inherited::along(t, path, &|id| own_tags(t, id, user, hide))
+}
+
+/// A node's effective tags, plus the Hidden flag when it is hidden, so that the flag is
+/// inherited down a walk like the Supported flag. (`Inherited` keeps it out of the tag lists.)
+fn own_tags(t: &Tree, id: NodeId, user: &UserTags, hide: &HiddenItems) -> Vec<Tag> {
+    hide.with_flag(&t.nodes[id], user.effective(&t.nodes[id]))
 }
 
 /// List the deepest folder along `path` that exists. `selected` maps node keys to their saved
@@ -478,19 +549,20 @@ pub fn list(
     selected: &HashMap<String, String>,
     user: &UserTags,
     shown: &Shown,
+    hide: &Hide,
 ) -> Listing {
     let vt = views.get(view);
     let t = &vt.tree;
-    let (id, used) = t.walk(path);
+    let (id, used) = hide.walk(t, path);
     // what the listed folder passes down: computed once for all its items
-    let inh = inherited_along(t, &path[..used], user);
+    let inh = inherited_along(t, &path[..used], user, &hide.items);
     let items = t.nodes[id]
         .children
         .iter()
-        .filter(|&&c| visible(shown, &t.nodes[c]))
-        .map(|&c| item(vt, c, shown, selected, user, &inh))
+        .filter(|&&c| visible(shown, &t.nodes[c]) && !hide.skips(&t.nodes[id], &t.nodes[c]))
+        .map(|&c| item(vt, c, shown, selected, user, &inh, hide))
         .collect();
-    let (n, k) = (&t.nodes[id], vt.counts[id]);
+    let (n, k) = (&t.nodes[id], hide.counts(vt)[id]);
     Listing {
         view,
         path: path[..used].to_vec(),
@@ -552,11 +624,16 @@ pub fn search(
     selected: &HashMap<String, String>,
     user: &UserTags,
     shown: &Shown,
+    hide: &Hide,
 ) -> Result<Found, String> {
     let (mode, case_sensitive) = (q.mode, q.case_sensitive);
     let vt = views.get(view);
     let t = &vt.tree;
-    let (id, used) = t.walk(path);
+    // a `hidden:` term overrides Show hidden: such a search walks hidden folders too
+    let hide_override = parse_query(q.text).flags.iter().any(|f| f.0 == Flag::Hidden);
+    let walk_hide = Hide { items: hide.items.clone(), show: hide.show || hide_override, counts: if hide_override { None } else { hide.counts.clone() } };
+    // the override only steers the walk; hits are built with the real state (pruned counts)
+    let (id, used) = walk_hide.walk(t, path);
     let path = path[..used].to_vec();
     // `tag:` and `supported:` terms are split off; a query without any keeps its text exactly
     let parsed = parse_query(q.text);
@@ -578,12 +655,14 @@ pub fn search(
         View::Models => (Field::Name, false),
     };
     let m = if text.is_empty() { None } else { Some(Matcher::new(text, mode, case_sensitive)?) };
-    let own = |id: NodeId| user.effective(&t.nodes[id]);
-    let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: inherited_along(t, &path, user) };
-    let (found, truncated) = vtree_search(t, id, &path, m.as_ref(), field, &|n| visible(shown, n), &filter, SEARCH_LIMIT);
+    let own = |id: NodeId| own_tags(t, id, user, &walk_hide.items);
+    let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: inherited_along(t, &path, user, &walk_hide.items) };
+    // hidden nodes aren't hits and aren't descended into, unless shown (or a `hidden:` term asks)
+    let keep = |n: &Node| visible(shown, n) && !(walk_hide.prunes() && walk_hide.items.is_hidden(n));
+    let (found, truncated) = vtree_search(t, id, &path, m.as_ref(), field, &keep, &filter, SEARCH_LIMIT);
     let hits = found
         .into_iter()
-        .map(|h| Hit { item: item(vt, h.id, shown, selected, user, &h.inherited), parent: h.parent, marks: h.marks })
+        .map(|h| Hit { item: item(vt, h.id, shown, selected, user, &h.inherited, hide), parent: h.parent, marks: h.marks })
         .collect();
     Ok(Found { path, hits, truncated })
 }
@@ -637,12 +716,17 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::commands::list_folder_impl;
+    use crate::commands::list_folder_impl as list_folder_with;
     use crate::state::AppState;
     use crate::testutil::library;
 
     fn segs(p: &[&str]) -> Vec<String> {
         p.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A listing with Show hidden off, as the app starts.
+    fn list_folder_impl(state: &AppState, view: View, path: Vec<String>) -> Result<Listing, String> {
+        list_folder_with(state, view, path, false)
     }
 
     #[test]
@@ -915,7 +999,7 @@ mod tests {
         assert_eq!(view, View::Models);
     }
     fn find(state: &AppState, view: View, path: &[&str], q: &str, mode: SearchMode, cs: bool) -> Found {
-        crate::commands::search_impl(state, view, segs(path), q.into(), mode, cs).unwrap()
+        crate::commands::search_impl(state, view, segs(path), q.into(), mode, cs, false).unwrap()
     }
 
     fn hit_names(f: &Found) -> Vec<&str> {
@@ -1001,7 +1085,7 @@ mod tests {
     fn bad_regexp_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        assert!(crate::commands::search_impl(&state, View::Files, vec![], "(".into(), SearchMode::Regexp, false).is_err());
+        assert!(crate::commands::search_impl(&state, View::Files, vec![], "(".into(), SearchMode::Regexp, false, false).is_err());
     }
 
     #[test]
@@ -1172,6 +1256,196 @@ mod tests {
 
     fn edit(state: &AppState, targets: Vec<Target>, op: EditOp, kind: &str, name: &str) -> EditResult {
         edit_tags_impl(state, View::Models, targets, op, kind.into(), name.into()).unwrap()
+    }
+
+    // ---- hidden items ----
+
+    fn hide_in(state: &AppState, view: View, path: &[&str], name: &str, op: EditOp) -> EditResult {
+        edit_tags_impl(state, view, vec![tgt(path, name)], op, "hidden".into(), "hidden".into()).unwrap()
+    }
+
+    fn names_of(l: &Listing) -> Vec<&str> {
+        l.items.iter().map(|i| i.name.as_str()).collect()
+    }
+
+    fn list_show(state: &AppState, view: View, path: &[&str], show: bool) -> Listing {
+        list_folder_with(state, view, segs(path), show).unwrap()
+    }
+
+    #[test]
+    fn a_hidden_model_is_left_out_unless_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        assert_eq!(hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill).changed, 1);
+        let l = list_show(&state, View::Models, &["vol", "coll"], false);
+        assert_eq!(names_of(&l), ["elf"]);
+        assert_eq!((l.models, l.files), (1, 1));
+        let l = list_show(&state, View::Models, &["vol", "coll"], true);
+        assert_eq!(names_of(&l), ["elf", "orc"]);
+        assert_eq!(item(&l, "orc").hide, Some("own"));
+        assert_eq!(item(&l, "elf").hide, None);
+        // what it holds is hidden through it
+        let l = list_show(&state, View::Models, &["vol", "coll", "orc"], true);
+        assert!(l.items.iter().all(|i| i.hide == Some("inherited")), "{:?}", l.items.iter().map(|i| (&i.name, i.hide)).collect::<Vec<_>>());
+        assert_eq!((l.models, l.files), (1, 1));
+        // the flag isn't a tag
+        assert!(l.items.iter().all(|i| i.tags.iter().chain(&i.inherited).all(|t| t.kind != "hidden")));
+    }
+
+    #[test]
+    fn counts_of_folders_leave_out_hidden_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        let root = |show| {
+            let l = list_show(&state, View::Models, &[], show);
+            let v = item(&l, "vol");
+            (v.models, v.files, v.images)
+        };
+        assert_eq!(root(false), (2, 2, 1));
+        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        assert_eq!(root(false), (1, 1, 0));
+        // shown, nothing is left out
+        assert_eq!(root(true), (2, 2, 1));
+        // un-hiding restores them (the cached counts follow the flag)
+        assert_eq!(hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Remove).changed, 1);
+        assert_eq!(root(false), (2, 2, 1));
+    }
+
+    #[test]
+    fn hiding_a_folder_of_the_files_view_hides_its_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_in(&state, View::Files, &["vol", "coll"], "orc", EditOp::Fill);
+        assert_eq!(names_of(&list_show(&state, View::Files, &["vol", "coll"], false)), ["elf"]);
+        assert_eq!(names_of(&list_show(&state, View::Models, &["vol", "coll"], false)), ["elf"]);
+        let l = list_show(&state, View::Models, &["vol", "coll"], true);
+        // the model lives in that very folder, so it counts as hidden itself
+        assert_eq!(item(&l, "orc").hide, Some("own"));
+    }
+
+    #[test]
+    fn a_hidden_file_is_left_out_of_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_in(&state, View::Files, &["vol", "coll", "orc"], "notes.txt", EditOp::Fill);
+        let l = list_show(&state, View::Files, &["vol", "coll", "orc"], false);
+        assert_eq!(names_of(&l), ["orc.jpg", "orc.stl"]);
+        let coll = list_show(&state, View::Files, &["vol", "coll"], false);
+        assert_eq!(item(&coll, "orc").children, 2);
+    }
+
+    #[test]
+    fn walking_into_a_hidden_folder_stops_above_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_in(&state, View::Files, &["vol", "coll"], "orc", EditOp::Fill);
+        let l = list_show(&state, View::Files, &["vol", "coll", "orc"], false);
+        assert_eq!(l.path, ["vol", "coll"]);
+        assert_eq!(list_show(&state, View::Files, &["vol", "coll", "orc"], true).path, ["vol", "coll", "orc"]);
+    }
+
+    #[test]
+    fn carousels_skip_pictures_of_hidden_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        let pics = |show| item(&list_show(&state, View::Models, &["vol"], show), "coll").pics.len();
+        let shown = pics(true);
+        assert!(shown >= 1);
+        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        // the only picture sits in the hidden model; the other model contributes its mesh
+        let hidden_keys: Vec<_> = item(&list_show(&state, View::Models, &["vol"], false), "coll").pics.iter().map(|p| p.key.clone()).collect();
+        assert!(hidden_keys.iter().all(|k| !k.ends_with("orc.jpg") && !k.ends_with("orc.stl")), "{hidden_keys:?}");
+        assert!(item(&list_show(&state, View::Models, &["vol"], true), "coll").pics.iter().any(|p| p.key.ends_with("orc.jpg")));
+    }
+
+    #[test]
+    fn search_skips_hidden_items_unless_shown_or_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        let run = |q: &str, show: bool| {
+            crate::commands::search_impl(&state, View::Models, vec![], q.into(), SearchMode::Word, false, show).unwrap()
+        };
+        let names = |f: &Found| f.hits.iter().map(|h| h.item.name.clone()).collect::<Vec<_>>();
+        assert!(names(&run("orc", false)).is_empty());
+        assert_eq!(names(&run("orc", true)), ["orc", "orc.jpg", "orc.stl"]);
+        assert_eq!(run("orc", true).hits[0].item.hide, Some("own"));
+        // `hidden:yes` finds them with Show hidden off, and returns their state
+        let f = run("hidden:yes", false);
+        assert_eq!(names(&f), ["orc"]);
+        assert_eq!(f.hits[0].item.hide, Some("own"));
+        assert_eq!(f.hits[0].item.models, 1);
+        assert_eq!(names(&run("orc hidden:yes", false)), ["orc", "orc.jpg", "orc.stl"]);
+        let f = run("orc.stl hidden:yes", false);
+        assert_eq!(names(&f), ["orc.stl"]);
+        assert_eq!(f.hits[0].item.hide, Some("inherited"));
+        // `hidden:no` finds what isn't hidden even with Show hidden on
+        assert_eq!(names(&run("hidden:no", true)), ["vol"]);
+        assert_eq!(names(&run("stl hidden:no", true)), ["elf.stl"]);
+    }
+
+    #[test]
+    fn hidden_term_hits_render_with_hidden_aware_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        let listed = item(&list_show(&state, View::Models, &["vol"], false), "coll").clone();
+        let full = item(&list_show(&state, View::Models, &["vol"], true), "coll").clone();
+        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        let pruned = item(&list_show(&state, View::Models, &["vol"], false), "coll").clone();
+        assert!(pruned.models < full.models, "{} vs {}", pruned.models, full.models);
+        let _ = listed;
+        let run = |q: &str| crate::commands::search_impl(&state, View::Models, segs(&["vol"]), q.into(), SearchMode::Word, false, false).unwrap();
+        for q in ["hidden:no", "coll hidden:no"] {
+            let f = run(q);
+            let hit = f.hits.iter().find(|h| h.item.name == "coll").unwrap_or_else(|| panic!("{q}: no coll hit"));
+            assert_eq!((hit.item.models, hit.item.files), (pruned.models, pruned.files), "{q}");
+            assert_eq!(hit.item.pics.iter().map(|p| p.key.clone()).collect::<Vec<_>>(), pruned.pics.iter().map(|p| p.key.clone()).collect::<Vec<_>>(), "{q}");
+            assert!(hit.item.pics.iter().all(|p| !p.key.ends_with("orc.jpg") && !p.key.ends_with("orc.stl")), "{q}");
+        }
+        // a hidden hit keeps its own counts and pictures
+        let f = run("hidden:yes");
+        let orc = f.hits.iter().find(|h| h.item.name == "orc").unwrap();
+        assert_eq!(orc.item.models, 1);
+        assert!(orc.item.pics.iter().any(|p| p.key.ends_with("orc.jpg")));
+    }
+
+    #[test]
+    fn tag_panel_data_reports_the_hide_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_in(&state, View::Files, &["vol", "coll"], "orc", EditOp::Fill);
+        let own = crate::commands::node_tags_impl(&state, View::Files, segs(&["vol", "coll"]), "orc".into()).unwrap();
+        assert_eq!((own.hide.as_deref(), own.hide_from), (Some("own"), None));
+        let below = crate::commands::node_tags_impl(&state, View::Files, segs(&["vol", "coll", "orc"]), "orc.stl".into()).unwrap();
+        assert_eq!((below.hide.as_deref(), below.hide_from), (Some("inherited"), Some(segs(&["vol", "coll", "orc"]))));
+        let t = nodes_tags_impl(&state, View::Files, vec![tgt(&["vol", "coll"], "orc"), tgt(&["vol", "coll"], "elf"), tgt(&["vol", "coll", "orc"], "orc.stl")]).unwrap();
+        assert_eq!(t.iter().map(|t| t.hide.as_deref()).collect::<Vec<_>>(), [Some("own"), None, Some("inherited")]);
+        // the flag is no ordinary tag
+        assert!(t.iter().all(|t| t.own.is_empty()));
+    }
+
+    #[test]
+    fn toggling_the_flag_counts_only_real_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        let both = orc_elf();
+        let go = |op| edit_tags_impl(&state, View::Models, both.clone(), op, "hidden".into(), "hidden".into()).unwrap();
+        assert_eq!(go(EditOp::Fill).changed, 2);
+        assert_eq!(go(EditOp::Fill).changed, 0);
+        assert_eq!(go(EditOp::Remove).changed, 2);
+        assert_eq!(go(EditOp::Remove).changed, 0);
+        assert!(edit_tags_impl(&state, View::Models, both, EditOp::Add, "hidden".into(), "secret".into()).is_err());
+        // hiding a tag is another thing and stays refused for the flag
+        assert!(crate::commands::hide_tag_impl(&state, View::Models, segs(&["vol", "coll"]), "orc".into(), "hidden".into(), "hidden".into()).is_err());
+    }
+
+    #[test]
+    fn hidden_items_survive_a_reindex() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        reindex(&state);
+        assert_eq!(names_of(&list_show(&state, View::Models, &["vol", "coll"], false)), ["elf"]);
     }
 
     #[test]
@@ -1360,7 +1634,7 @@ mod tests {
     }
 
     fn list_at(views: &Views, view: View, user: &UserTags, path: &[&str]) -> Listing {
-        list(views, view, &segs(path), &HashMap::new(), user, &Shown::new(["stl"]))
+        list(views, view, &segs(path), &HashMap::new(), user, &Shown::new(["stl"]), &Hide::none())
     }
 
     fn inherited_of(l: &Listing, name: &str) -> Vec<TagView> {
@@ -1424,7 +1698,7 @@ mod tests {
         }
         for view in [View::Models, View::Files] {
             let at = |scope: &[&str], text: &str| {
-                search(&views, view, &segs(scope), &q(text), &HashMap::new(), &user, &Shown::new(["stl"])).unwrap()
+                search(&views, view, &segs(scope), &q(text), &HashMap::new(), &user, &Shown::new(["stl"]), &Hide::none()).unwrap()
             };
             let f = at(&[], "gob");
             assert_eq!(hit_names(&f), ["gob", "gob.stl"]);
@@ -1448,7 +1722,7 @@ mod tests {
         let l = list_at(&views, View::Models, &user, &["vol", "pack"]);
         let v = serde_json::to_value(&l).unwrap();
         assert_eq!(v["items"][1]["inherited"][0], serde_json::json!({ "kind": "user", "name": "wip", "byUser": true }));
-        let f = search(&views, View::Models, &[], &Query { text: "gob", mode: SearchMode::Word, case_sensitive: false }, &HashMap::new(), &user, &Shown::new(["stl"])).unwrap();
+        let f = search(&views, View::Models, &[], &Query { text: "gob", mode: SearchMode::Word, case_sensitive: false }, &HashMap::new(), &user, &Shown::new(["stl"]), &Hide::none()).unwrap();
         assert!(serde_json::to_value(&f).unwrap()["hits"][0]["inherited"].is_array());
     }
 }
