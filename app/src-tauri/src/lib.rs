@@ -5,6 +5,7 @@ mod indexer;
 mod reveal;
 mod state;
 mod thumbs;
+mod update;
 #[cfg(test)]
 mod testutil;
 
@@ -46,6 +47,10 @@ pub fn run() {
                     });
                     let _ = s.thumbs.set(thumbs::ThumbService::new(&s.app_dir, notify));
                     app.manage(s);
+                    // tauri.conf.json's plain "STL Browser" shows until here
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.set_title(&commands::window_title());
+                    }
                 }
                 Err(e) => {
                     app.dialog()
@@ -60,6 +65,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::version::app_version,
             commands::list_folder,
             commands::locate,
             commands::search,
@@ -84,7 +90,11 @@ pub fn run() {
             export::cancel_extract,
             export::open_file,
             reveal::reveal,
-            reveal::reveal_menu_label
+            reveal::reveal_menu_label,
+            update::check_update,
+            update::skip_update,
+            update::install_update,
+            update::cancel_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

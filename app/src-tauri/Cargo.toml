@@ -30,6 +30,7 @@ stl-scan = { path = "../../crates/stl-scan" }
 stl-thumb = { path = "../../crates/stl-thumb" }
 rusqlite = "0.37"
 tauri-plugin-dialog = "2"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 stl-drag = { path = "../../crates/stl-drag" }

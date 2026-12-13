@@ -7,6 +7,10 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 
 ## Layout
 
+- **Window title**: `STL Browser <version>` (e.g. `STL Browser 1.6.0`), set at startup from the build's version
+  (`commands::window_title()`). It is what the Windows taskbar shows (hover tooltip and preview, and the button label
+  when buttons aren't combined) and what the macOS Window menu and Mission Control show. Until setup runs, the window
+  has `tauri.conf.json`'s plain `STL Browser`; the page's own `<title>` (`app.html`) is also `STL Browser`.
 - **Toolbar** (`Toolbar.svelte`): Back, Up, breadcrumbs (starting at "Library"), and icon buttons.
   - **The view toggle** is one button showing the view it switches *to*: a wireframe box (Models) in the Files view, or
     a page with three lines (Files) in the Models view. Its hover text is "Switch to Models?" / "Switch to Files?".
@@ -58,6 +62,15 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   - with several items selected, only Extract to… and Hide / Unhide.
 
   Escape, a click outside or scrolling closes it. The WebView's own menu is suppressed on tiles only.
+- **Update dialog** (`UpdateDialog.svelte`), when the startup check finds a newer release (see
+  [Update check](features.md#update-check)): a modal `<dialog>` (`showModal`, a dimmed backdrop, `--bar` background,
+  `--line` border) headed "Version X.Y.Z is available (you have A.B.C)". Below it, a scrolling list with one section per
+  newer release ("Version X.Y.Z"), each with its note headings in plain words (`Feat` → "New", `Fix` → "Fixed",
+  `BREAKING CHANGE` → "Breaking changes", others as they are) over bullet lists; a scope is bold before the text, and a
+  release without notes says "No release notes". Buttons, right-aligned: **Not now**, **Skip this version**, and
+  **Update now** in the accent colour. While Update now downloads, Not now reads **Cancel** (Skip this version and
+  Update now are disabled) and the line above the buttons shows "Downloading… 1.5 of 12.0 MB"; Cancel or Escape stops
+  the download and closes the dialog with no note. Errors show there in `--error`. Escape is Not now otherwise. Keys don't reach the page's shortcuts while it is open.
 
 ## Tiles
 
@@ -140,6 +153,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited, hide)`: one `{ kind, inherited }` per kind, solid wins, a last hidden dot) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`), the Hidden checkbox and menu (`hideState`, `hideFrom`, `hideEntry`) |
 | `tagcomplete.ts` | `tag:`, `supported:` and `hidden:` completion: the term under the caret, matching names or `yes`/`no`, replacement |
 | `dragrun.ts` | The status-bar line for a drag that left items out (locked or too long, and hidden files) |
+| `update.ts` | The update dialog's headline, note headings in plain words (`sectionTitle`), the download line (`progressText`), and `UPDATE_CHECK_DELAY` |
 | `selection.ts`, `band.ts`, `bandgesture.ts` | Selection model, rubber-band geometry, the band gesture with auto-scroll |
 
 Keep logic out of the `.svelte` files where it can be tested here. Tests import with a `.ts` extension
@@ -166,8 +180,8 @@ There are more tokens (`--ctl-hover`, `--text-strong`, `--faint`, `--accent-hove
 hidden dot (dark `#8fa3bf`, light `#5b6b82`, text `#0f1a2b` / `#ffffff`), a neutral blue-grey. Use tokens,
 never literal colours, and check contrast in both schemes. Focus rings are `2px solid var(--accent)`.
 
-**Fonts:** `"IBM Plex Sans", "Segoe UI", system-ui, sans-serif` (and Plex Mono / Cascadia Mono). Nothing is fetched at
-runtime.
+**Fonts:** `"IBM Plex Sans", "Segoe UI", system-ui, sans-serif` (and Plex Mono / Cascadia Mono). They are local; the
+UI fetches nothing (no web fonts, no CDN). The only network calls are the backend's update check and installer download.
 
 ## Remembered in `localStorage`
 
@@ -183,6 +197,7 @@ The search bar's mode, case and open state are not remembered.
 
 Some strings are pinned by tests or by the design, so change them with care:
 
+- the window title `STL Browser <version>`;
 - the panel title `N items`, the checkbox "Hidden" (hidden items) and the section heading "Removed tags" (hidden tags);
 - the Show hidden hover texts "Show hidden items" / "Hide hidden items", and the notes "N hidden files left out of the
   drag (Show hidden is off)" and "· N hidden files left out (Show hidden is off)" after an extraction;
@@ -193,4 +208,8 @@ Some strings are pinned by tests or by the design, so change them with care:
 - the footer `N selected`;
 - the picker title `Extract N items to`;
 - `showing first 1000`;
-- `No duplicates`, `Looking for duplicates…`, `N copies · <size>` and the disabled button's "Find duplicates works in the Files view".
+- `No duplicates`, `Looking for duplicates…`, `N copies · <size>` and the disabled button's "Find duplicates works in the Files view";
+- the update dialog: "Version X.Y.Z is available (you have A.B.C)", "Version X.Y.Z", "New" / "Fixed" / "Breaking
+  changes", "No release notes", the buttons "Not now" ("Cancel" while downloading), "Skip this version" and "Update
+  now", "Downloading…" (with `X.X MB` or `X.X of Y.Y MB`), and the status-bar notes "Version X.Y.Z skipped" and
+  "Opened the release page of version X.Y.Z".
