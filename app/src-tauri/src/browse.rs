@@ -1057,15 +1057,15 @@ mod tests {
     }
 
     #[test]
-    fn setting_a_scale_replaces_it() {
+    fn setting_a_creator_replaces_it() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "scale", "25mm");
-        tag(&state, View::Models, &["vol", "coll"], "orc", "scale", "32mm");
-        assert_eq!(tags_of(&state, View::Models, &["vol", "coll"], "orc"), [tv("scale", "32mm")]);
+        tag(&state, View::Models, &["vol", "coll"], "orc", "creator", "acme");
+        tag(&state, View::Models, &["vol", "coll"], "orc", "creator", "zed");
+        assert_eq!(tags_of(&state, View::Models, &["vol", "coll"], "orc"), [tv("creator", "zed")]);
         let all = crate::commands::all_tags_impl(&state).unwrap();
-        assert!(all.contains(&tv("scale", "32mm")));
-        assert!(!all.contains(&tv("scale", "25mm")));
+        assert!(all.contains(&tv("creator", "zed")));
+        assert!(!all.contains(&tv("creator", "acme")));
     }
 
     #[test]

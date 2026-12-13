@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
-pub const SCHEMA_VERSION: i32 = 6;
+pub const SCHEMA_VERSION: i32 = 7;
 
 const V1: &str = "
 CREATE TABLE roots(
@@ -76,9 +76,16 @@ CREATE TABLE hidden_tags(tag_key TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NO
                          PRIMARY KEY(tag_key, kind, name));
 ";
 
+/// v7: the scale tag kind is gone; drop its stored values and hides.
+const V7: &str = "
+DELETE FROM node_tags WHERE tag_id IN (SELECT id FROM tags WHERE kind = 'scale');
+DELETE FROM tags WHERE kind = 'scale';
+DELETE FROM hidden_tags WHERE kind = 'scale';
+";
+
 /// Migration steps; `MIGRATIONS[i]` takes the schema from version `i` to `i + 1`. Public so the
 /// upgrade tests can build an older schema.
-pub const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [V1, V2, V3, V4, V5, V6];
+pub const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [V1, V2, V3, V4, V5, V6, V7];
 
 /// Open (creating if needed) the index DB and bring its schema up to date.
 pub fn open(path: &Path) -> Result<Connection> {

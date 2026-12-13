@@ -1,12 +1,11 @@
 import type { Tag, TagKind, TargetTags } from "./api";
 
 /** Dot and pill order. */
-export const KIND_ORDER: TagKind[] = ["user", "support", "scale", "creator", "edition"];
+export const KIND_ORDER: TagKind[] = ["user", "support", "creator", "edition"];
 
 export const KIND_LABEL: Record<TagKind, string> = {
   user: "Tag",
   support: "Support",
-  scale: "Scale",
   creator: "Creator",
   edition: "Edition",
 };

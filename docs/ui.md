@@ -117,7 +117,7 @@ scheme follows the OS.
 
 There are more tokens (`--ctl-hover`, `--text-strong`, `--faint`, `--accent-hover`, `--tile-hover`, `--art`,
 `--art-ink`, `--chip`, `--chip-text`, `--warn`, `--error`) in the file. Each tag kind has `--tag-<kind>` and
-`--tag-<kind>-text` in both schemes: user green, support yellow, scale blue, creator red, edition purple. Use tokens,
+`--tag-<kind>-text` in both schemes: user green, support yellow, creator red, edition purple. Use tokens,
 never literal colours, and check contrast in both schemes. Focus rings are `2px solid var(--accent)`.
 
 **Fonts:** `"IBM Plex Sans", "Segoe UI", system-ui, sans-serif` (and Plex Mono / Cascadia Mono). Nothing is fetched at

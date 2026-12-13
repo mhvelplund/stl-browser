@@ -80,10 +80,6 @@
     background: var(--tag-support);
     color: var(--tag-support-text);
   }
-  .scale {
-    background: var(--tag-scale);
-    color: var(--tag-scale-text);
-  }
   .creator {
     background: var(--tag-creator);
     color: var(--tag-creator-text);

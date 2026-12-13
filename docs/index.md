@@ -65,7 +65,7 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
 
 `STL_BROWSER_HOME` points everything elsewhere (tests, `stlx`, scratch runs).
 
-- **`index.db`** (SQLite, WAL, `foreign_keys = ON`, 5 s busy timeout), schema version 6:
+- **`index.db`** (SQLite, WAL, `foreign_keys = ON`, 5 s busy timeout), schema version 7:
   - **Cached listings, rebuildable:** `roots` (added folders), `sources` (one per archive or folder of loose files, with
     `size`, `mtime`, a file-name fingerprint, `locked`, `error`), `entries` (every file, with `path`, `chain`, `size`,
     `crc`, `locked`).

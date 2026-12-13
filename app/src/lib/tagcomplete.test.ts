@@ -42,7 +42,7 @@ test("past a closed quote is no longer the term", () => {
 });
 
 test("matches are distinct names with the prefix, sorted", () => {
-  const tags = [t("user", "supported"), t("support", "supported"), t("scale", "32mm"), t("user", "Sci Fi"), t("user", "base")];
+  const tags = [t("user", "supported"), t("support", "supported"), t("creator", "zed"), t("user", "Sci Fi"), t("user", "base")];
   assert.deepEqual(matchTags(tags, "s"), ["sci fi", "supported"]);
   assert.deepEqual(matchTags(tags, "SU"), ["supported"]);
   assert.deepEqual(matchTags(tags, "sci  f"), ["sci fi"]);

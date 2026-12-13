@@ -220,13 +220,13 @@ fn model_with_split_support_has_no_support_tag() {
     ];
     let t = build_models(&inp, true);
     let m = format!("{COLL}/Elites/Archivist Zarvos (5E)");
-    assert_eq!(tags_of(&t, &m), vec![tag(TagKind::Scale, "25mm"), tag(TagKind::Edition, "5e")]);
-    let both = vec![tag(TagKind::Support, "supported"), tag(TagKind::Scale, "25mm")];
+    assert_eq!(tags_of(&t, &m), vec![tag(TagKind::Edition, "5e")]);
+    let both = vec![tag(TagKind::Support, "supported")];
     assert_eq!(tags_of(&t, &format!("{m}/supported · 25mm")), both);
     assert_eq!(tags_of(&t, &format!("{m}/supported · 25mm/a.stl")), both);
     assert_eq!(
         tags_of(&t, &format!("{m}/unsupported · 25mm/b.stl")),
-        vec![tag(TagKind::Support, "unsupported"), tag(TagKind::Scale, "25mm")]
+        vec![tag(TagKind::Support, "unsupported")]
     );
     assert!(tags_of(&t, &format!("{m}/docs/README.pdf")).is_empty());
 }

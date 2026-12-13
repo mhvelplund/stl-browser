@@ -95,7 +95,7 @@ fn credit_tags(designer: Option<&str>, edition: Option<&str>) -> Vec<Tag> {
     [mk(TagKind::Creator, designer), mk(TagKind::Edition, edition)].into_iter().flatten().collect()
 }
 
-/// The support and scale tags every variant label has.
+/// The support tags every variant label has.
 fn common_variant_tags(variants: &[String]) -> Vec<Tag> {
     let mut labels: Vec<&str> = variants.iter().map(String::as_str).collect();
     labels.sort();

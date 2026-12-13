@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type View = "models" | "files";
 
-export type TagKind = "user" | "support" | "scale" | "creator" | "edition";
+export type TagKind = "user" | "support" | "creator" | "edition";
 
 /** `byUser`: set (or confirmed) by the user rather than generated. */
 export type Tag = { kind: TagKind; name: string; byUser: boolean };

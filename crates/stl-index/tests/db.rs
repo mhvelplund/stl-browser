@@ -17,8 +17,8 @@ fn open_creates_schema() {
     let v: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 6);
-    assert_eq!(db::SCHEMA_VERSION, 6);
+    assert_eq!(v, 7);
+    assert_eq!(db::SCHEMA_VERSION, 7);
     let t = tables(&conn);
     for name in [
         "roots",
@@ -144,7 +144,7 @@ fn upgrade_from_v5_keeps_user_data() {
     }
     let conn = db::open(&p).unwrap();
     let v: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(v, 6);
+    assert_eq!(v, 7);
     let thumb: String = conn
         .query_row("SELECT image_key FROM selected_thumb WHERE node_key = 'm:coll/orc'", [], |r| r.get(0))
         .unwrap();
@@ -156,4 +156,33 @@ fn upgrade_from_v5_keeps_user_data() {
         .query_row("SELECT count(*) FROM pragma_table_info('node_tags') WHERE name = 'tag_key'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(cols, 1);
+}
+
+#[test]
+fn upgrade_from_v6_drops_scale_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("index.db");
+    {
+        let conn = rusqlite::Connection::open(&p).unwrap();
+        for step in &db::MIGRATIONS[..6] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tags(id, kind, name) VALUES (1, 'scale', '32mm'), (2, 'user', 'tinmen'), (3, 'creator', 'acme');
+             INSERT INTO node_tags(tag_key, tag_id) VALUES ('r:a', 1), ('r:a', 2), ('r:b', 3);
+             INSERT INTO hidden_tags(tag_key, kind, name) VALUES ('r:a', 'scale', '25mm'), ('r:a', 'support', 'supported');",
+        )
+        .unwrap();
+    }
+    let conn = db::open(&p).unwrap();
+    let v: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, 7);
+    let col = |sql: &str| -> Vec<String> {
+        let mut st = conn.prepare(sql).unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(col("SELECT kind || ':' || name FROM tags ORDER BY id"), ["user:tinmen", "creator:acme"]);
+    assert_eq!(col("SELECT tag_key || ':' || tag_id FROM node_tags ORDER BY 1"), ["r:a:2", "r:b:3"]);
+    assert_eq!(col("SELECT kind || ':' || name FROM hidden_tags"), ["support:supported"]);
 }

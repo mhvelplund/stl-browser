@@ -304,11 +304,10 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - **User tags** are free-form labels (green).
 - **Generated tags** come from the index, each kind with its own colour:
   - **support** (yellow): `supported`, `unsupported`, `lychee`, `chitubox`;
-  - **scale** (blue): `25mm`, `32mm`…;
   - **creator** (red): the parser's designer handle;
   - **edition** (purple): `5e`.
-- Dot and pill order: user, support, scale, creator, edition (`TagKind`'s `Ord`).
-- **Support, scale and creator can be set by the user.** A set value replaces that kind's generated values on that
+- Dot and pill order: user, support, creator, edition (`TagKind`'s `Ord`).
+- **Support and creator can be set by the user.** A set value replaces that kind's generated values on that
   item, keeps the kind's colour and gets a pencil mark. At most one user-set value per kind per item, so setting a new
   one replaces the old. Edition can't be set, only hidden.
 - **A wrong generated tag can be hidden** per item. Hiding `supported` on a variant folder drops the folder out of
@@ -317,19 +316,19 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 ### Generated tags (`vtree/tags.rs`, `vtree/models.rs`, `views.rs`)
 
 - Built with the views into `Info.tags` and never stored.
-- **Variant folders** get the atoms of their label (`variant_tags`: split on `+`; support words; digits + `mm` is a
-  scale; anything else, such as `finished`, is ignored). **Files** get the atoms of their `model_files.variant`
+- **Variant folders** get the atoms of their label (`variant_tags`: split on `+`; support words; anything else, such
+  as `finished` or a scale like `32mm`, is ignored). **Files** get the atoms of their `model_files.variant`
   (printable files only).
-- **Models** get creator and edition from their columns, plus the support and scale atoms all their variants have in
+- **Models** get creator and edition from their columns, plus the support atoms all their variants have in
   common. A model with no variants gets none. **Groups** get creator and edition from `groups.attrs` JSON.
 - **Supported and unsupported exclude each other** (`exclusive`): an item that would get both gets neither, so a model
   with both kinds of variant has no support tag, and its variant folders and files carry their own. `lychee` and
-  `chitubox` are file formats and never conflict. Scale follows the same rule: different scales give no scale tag.
+  `chitubox` are file formats and never conflict.
 - **Files-view nodes** copy tags from Models nodes (`copy_tags`). Leaves match on the same `f:` key. Folders take the
   tags their matching Models nodes (same tag key) have in common. Only Model, Variant and File nodes, and Group or
   Collection nodes that have tags, take part.
 
-### Storage and keys (`tagstore.rs`, schema v6)
+### Storage and keys (`tagstore.rs`, schema v7)
 
 - `tags(kind, name)` + `node_tags(tag_key, tag_id)` hold user tags and user-set values. `hidden_tags(tag_key, kind,
   name)` holds hides. These are user data, never rebuilt. Rows for vanished paths are kept, and a `tags` row with no
@@ -353,8 +352,8 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - **Matching:** a term matches a tag of any kind by name, and hidden tags never match. Every term must hold.
   Inheritance (`Inherited`) carries the effective tags of all ancestors from the tree root, not only from the scope. A
   node passes when its own tags plus the inherited ones cover every term. **A user-set value overrides everything below
-  it:** below an ancestor with a user-set support, scale or creator value, generated tags of that kind stop matching
-  (a model set to `32mm` drops its `25mm` variants from `tag:25mm`).
+  it:** below an ancestor with a user-set support or creator value, generated tags of that kind stop matching
+  (a model set to `unsupported` drops its `supported` variants from `tag:supported`).
 - **Topmost match:** a search of only tag terms lists the topmost passing nodes and doesn't descend below a hit. With
   a name term too, a hit must match the name and pass the tags, and the walk descends. Searching inside a folder that
   already has the tag returns its direct children. An empty query with no tag terms returns nothing.

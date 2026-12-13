@@ -106,9 +106,6 @@
   .dot.support {
     background: var(--tag-support);
   }
-  .dot.scale {
-    background: var(--tag-scale);
-  }
   .dot.creator {
     background: var(--tag-creator);
   }
