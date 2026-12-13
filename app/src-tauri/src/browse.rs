@@ -632,8 +632,8 @@ pub fn search(
     // a `hidden:` term overrides Show hidden: such a search walks hidden folders too
     let hide_override = parse_query(q.text).flags.iter().any(|f| f.0 == Flag::Hidden);
     let walk_hide = Hide { items: hide.items.clone(), show: hide.show || hide_override, counts: if hide_override { None } else { hide.counts.clone() } };
-    let hide = &walk_hide;
-    let (id, used) = hide.walk(t, path);
+    // the override only steers the walk; hits are built with the real state (pruned counts)
+    let (id, used) = walk_hide.walk(t, path);
     let path = path[..used].to_vec();
     // `tag:` and `supported:` terms are split off; a query without any keeps its text exactly
     let parsed = parse_query(q.text);
@@ -655,10 +655,10 @@ pub fn search(
         View::Models => (Field::Name, false),
     };
     let m = if text.is_empty() { None } else { Some(Matcher::new(text, mode, case_sensitive)?) };
-    let own = |id: NodeId| own_tags(t, id, user, &hide.items);
-    let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: inherited_along(t, &path, user, &hide.items) };
+    let own = |id: NodeId| own_tags(t, id, user, &walk_hide.items);
+    let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: inherited_along(t, &path, user, &walk_hide.items) };
     // hidden nodes aren't hits and aren't descended into, unless shown (or a `hidden:` term asks)
-    let keep = |n: &Node| visible(shown, n) && !(hide.prunes() && hide.items.is_hidden(n));
+    let keep = |n: &Node| visible(shown, n) && !(walk_hide.prunes() && walk_hide.items.is_hidden(n));
     let (found, truncated) = vtree_search(t, id, &path, m.as_ref(), field, &keep, &filter, SEARCH_LIMIT);
     let hits = found
         .into_iter()
@@ -1382,6 +1382,31 @@ mod tests {
         // `hidden:no` finds what isn't hidden even with Show hidden on
         assert_eq!(names(&run("hidden:no", true)), ["vol"]);
         assert_eq!(names(&run("stl hidden:no", true)), ["elf.stl"]);
+    }
+
+    #[test]
+    fn hidden_term_hits_render_with_hidden_aware_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        let listed = item(&list_show(&state, View::Models, &["vol"], false), "coll").clone();
+        let full = item(&list_show(&state, View::Models, &["vol"], true), "coll").clone();
+        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        let pruned = item(&list_show(&state, View::Models, &["vol"], false), "coll").clone();
+        assert!(pruned.models < full.models, "{} vs {}", pruned.models, full.models);
+        let _ = listed;
+        let run = |q: &str| crate::commands::search_impl(&state, View::Models, segs(&["vol"]), q.into(), SearchMode::Word, false, false).unwrap();
+        for q in ["hidden:no", "coll hidden:no"] {
+            let f = run(q);
+            let hit = f.hits.iter().find(|h| h.item.name == "coll").unwrap_or_else(|| panic!("{q}: no coll hit"));
+            assert_eq!((hit.item.models, hit.item.files), (pruned.models, pruned.files), "{q}");
+            assert_eq!(hit.item.pics.iter().map(|p| p.key.clone()).collect::<Vec<_>>(), pruned.pics.iter().map(|p| p.key.clone()).collect::<Vec<_>>(), "{q}");
+            assert!(hit.item.pics.iter().all(|p| !p.key.ends_with("orc.jpg") && !p.key.ends_with("orc.stl")), "{q}");
+        }
+        // a hidden hit keeps its own counts and pictures
+        let f = run("hidden:yes");
+        let orc = f.hits.iter().find(|h| h.item.name == "orc").unwrap();
+        assert_eq!(orc.item.models, 1);
+        assert!(orc.item.pics.iter().any(|p| p.key.ends_with("orc.jpg")));
     }
 
     #[test]

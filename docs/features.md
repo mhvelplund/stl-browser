@@ -453,7 +453,8 @@ tags the user removed; see [Tags](#kinds).)
   it needs no look below and no printable file. **A `hidden:` term overrides the toggle:** with any `hidden:` term
   the search walks hidden nodes too, so `hidden:yes` finds hidden items with Show hidden off. The walk gets the flag as
   a synthetic tag on hidden nodes (`HiddenItems::with_flag`), so it is inherited down like Supported; `Inherited`
-  keeps it out of the tag lists and answers `is_hidden()`.
+  keeps it out of the tag lists and answers `is_hidden()`. The override only steers the walk: hits are built with the
+  real hide state, so a visible folder hit has the same pruned counts and carousel as in the folder listing.
 - **Show hidden on:** everything is listed. `Item.hide` is `"own"`, `"inherited"` or null; the tile or row is dimmed to
   45 % and gets the hidden dot (see [ui.md](ui.md)). Hits from a `hidden:` search carry `hide` too.
 - **Drag and Extract to…:** with Show hidden off, hidden items *below* the targets are left out
