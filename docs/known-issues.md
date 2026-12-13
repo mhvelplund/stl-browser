@@ -44,6 +44,19 @@ when a review defers them.
 
 - **The startup error dialog** has never been exercised. `app_dir()` panics if `~/.stl-browser` can't be created.
 - **`config.yaml` changes need a restart.** There is no settings UI.
+
+## Update check
+
+- **No signature check of the download.** Update now trusts GitHub over TLS; the installer isn't verified against a
+  signature or checksum, and the Windows setup isn't code-signed, so SmartScreen may warn.
+- **macOS Gatekeeper warns on the DMG.** The DMG is ad-hoc signed, not notarized, and the app is replaced by hand
+  (drag to Applications). A real self-replacing updater (`tauri-plugin-updater`) would need a signing key in CI, `.sig`
+  files and a `latest.json`.
+- **Only the newest 30 releases are read.** A user more than 30 releases behind sees only their notes.
+- **Not tried by hand yet:** the real GitHub request, a full download, the NSIS setup taking over from the running app,
+  and the DMG opening. Tests cover everything around them with canned JSON.
+- **The installer download can't be cancelled**, and the temp copy in `stl-browser-update/` isn't cleaned up.
+- **Checking again needs a restart**; there is no "Check for updates" command.
 - **Navigation can be lost under rapid input.** `nav` only changes when a listing arrives, so two quick Backspaces go
   up one level, and an `index-done` reload that lands mid-navigation drops the click.
 - **`Listing.path` echoes the request's casing.** It's harmless today because the UI always sends tree names.

@@ -163,6 +163,25 @@ export const appInfo = () => invoke<AppInfo>("app_info");
 /** The running app's version (the one in the window title). */
 export const appVersion = () => invoke<string>("app_version");
 
+/** One bullet of a release's notes; `scope` is its `**scope**:` prefix. */
+export type NoteItem = { scope: string | null; text: string };
+/** A heading of a release's notes (`Feat`, `Fix`, …) and its bullets. */
+export type NoteSection = { title: string; items: NoteItem[] };
+export type ReleaseNotes = { version: string; url: string; sections: NoteSection[] };
+/** A newer release on offer: `changes` holds every release newer than `current`, newest first; `url` is the newest's page. */
+export type UpdateInfo = { current: string; latest: string; url: string; changes: ReleaseNotes[] };
+/** `total` is null when the server didn't say. */
+export type UpdateProgress = { received: number; total: number | null };
+
+/** Look for a newer release on GitHub; null when there is none to offer, the check is off, or it failed. */
+export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
+/** Don't offer the version on offer again (a newer one still is). */
+export const skipUpdate = () => invoke<void>("skip_update");
+/** Download and start the installer, then quit (`"launched"`); or open the release page (`"page"`). */
+export const installUpdate = () => invoke<"launched" | "page">("install_update");
+export const onUpdateProgress = (cb: (p: UpdateProgress) => void): Promise<UnlistenFn> =>
+  listen<UpdateProgress>("update-progress", (e) => cb(e.payload));
+
 export const status = () => invoke<Status>("status");
 export const addFolder = (path: string) => invoke<RootInfo>("add_folder", { path });
 /** Rescan the folder at `path` (everything at the library root). */

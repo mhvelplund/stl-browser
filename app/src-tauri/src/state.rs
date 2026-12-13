@@ -14,6 +14,7 @@ use stl_index::{config, db};
 
 use crate::browse::{Hide, View, Views, build_views};
 use crate::thumbs::ThumbService;
+use crate::update::UpdateInfo;
 
 /// What Find duplicates compares: every listed archive and the groups of identical ones.
 pub struct Dupes {
@@ -49,6 +50,10 @@ pub struct AppState {
     pub shown: Shown,
     /// Why `config.yaml` was ignored, if it was.
     pub config_warning: Option<String>,
+    /// Look for a newer release at startup (`check_for_updates` in `config.yaml`).
+    pub check_for_updates: bool,
+    /// The update the startup check offered, for Skip this version and Update now.
+    pub update: Mutex<Option<UpdateInfo>>,
 }
 
 /// Held by the one running index (or extraction); clears its busy flag when dropped (also on
@@ -79,6 +84,8 @@ impl AppState {
             thumbs: OnceLock::new(),
             shown: cfg.shown,
             config_warning: cfg.warning,
+            check_for_updates: cfg.check_for_updates,
+            update: Mutex::new(None),
         })
     }
 

@@ -275,6 +275,36 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
   an archive (`export.rs` `openable`).
 - Opening is refused during an index run. A second double-click while a file is still being extracted is ignored.
 
+## Update check
+
+The app looks for a newer release once per start (`app/src-tauri/src/update.rs`), so users of the plain exe or the
+DMG learn about fixes without watching GitHub. It is the app's only network request, besides the installer download
+that Update now starts.
+
+- **When:** `UPDATE_CHECK_DELAY` (3 s) after the page mounts, in the background (`check_update`, an async command), so it
+  never competes with the first listing. `check_for_updates: false` in `config.yaml` turns it off (on by default; the
+  template spells it out).
+- **What:** one `GET https://api.github.com/repos/mhvelplund/stl-browser/releases?per_page=30` (User-Agent
+  `stl-browser`, `Accept: application/vnd.github+json`, 10 s timeout, `ureq` with rustls). Drafts, pre-releases and
+  tags that aren't a plain `vX.Y.Z` are dropped. The newest release is offered when it is newer than the running
+  version (`commands::app_version()`) and isn't the version stored in the settings key `update.skipped`.
+- **Silent failures:** offline, a rate limit (an HTTP error), JSON of another shape, anything: nothing is shown and the
+  reason goes to stderr (`update check failed: …`). The check never blocks or crashes the app.
+- **Release notes:** a release's body is commitizen's notes for that version only, so the dialog shows one section per
+  release newer than the running one, newest first, each parsed (`parse_notes`) into `### Heading` sections of `- `
+  bullets. A bullet's leading `**scope**:` becomes `scope` (shown bold); an indented line continues the bullet; other
+  headings and text are dropped. Bullets before any `###` heading go under "Changes". The notes are rendered as
+  text, never as HTML.
+- **Not now** closes the dialog until the next start. **Skip this version** stores the offered version in
+  `update.skipped`; a later, newer release is offered again and lists every change since the running version.
+- **Update now** (`install_update`) downloads the platform's installer from the offered release, picked in Rust
+  (`installer_name`: `stl-browser_<v>_x64-setup.exe` on Windows, `stl-browser_<v>_universal.dmg` on macOS), so the UI
+  never names a URL to download or run. It goes to `stl-browser-update/` in the OS temp folder (through a `.part` file,
+  with `update-progress { received, total }` events every half megabyte), is opened with the opener plugin (the NSIS
+  setup runs, a DMG mounts in Finder), and the app quits. With no installer for this OS (other targets, or a release
+  without the asset), or when the download or launch fails, the release page opens in the browser instead and the
+  dialog closes with a note in the status bar.
+
 ## Reveal in Explorer / Finder / File System
 
 Right-click → **Reveal in Explorer** (Windows), **Reveal in Finder** (macOS) or **Reveal in File System** (other

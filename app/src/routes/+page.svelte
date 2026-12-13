@@ -4,7 +4,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import * as api from "#lib/api.ts";
-  import type { Duplicates, ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, View } from "#lib/api.ts";
+  import type { Duplicates, ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, UpdateInfo, View } from "#lib/api.ts";
   import ContextMenu, { type Entry } from "#lib/ContextMenu.svelte";
   import { dragHint } from "#lib/dragrun.ts";
   import { extractHint } from "#lib/extractrun.ts";
@@ -26,6 +26,8 @@
   import TagPanel from "#lib/TagPanel.svelte";
   import TileGrid from "#lib/TileGrid.svelte";
   import Toolbar from "#lib/Toolbar.svelte";
+  import UpdateDialog from "#lib/UpdateDialog.svelte";
+  import { UPDATE_CHECK_DELAY } from "#lib/update.ts";
 
   let view = $state<View>("models");
   let nav = $state<Nav>(start());
@@ -85,6 +87,8 @@
   let dupes = $state<Duplicates | null>(null);
   let dupesError = $state("");
   let dupesSeq = 0;
+  /** A newer release found by the startup check, until the dialog is closed. */
+  let update = $state<UpdateInfo | null>(null);
 
   function readAsList(): boolean {
     try {
@@ -666,7 +670,12 @@
     });
     api.revealMenuLabel().then((l) => (revealLabel = l)).catch(() => {});
     load(nav);
-    return () => unlisten.forEach((u) => u.then((f) => f()));
+    // a failed check (offline, rate-limited) is only logged by the backend and shows nothing
+    const updateTimer = setTimeout(() => api.checkUpdate().then((u) => (update = u)).catch(() => {}), UPDATE_CHECK_DELAY);
+    return () => {
+      clearTimeout(updateTimer);
+      unlisten.forEach((u) => u.then((f) => f()));
+    };
   });
 </script>
 
@@ -868,6 +877,15 @@
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => (menu = null)} />
 {/if}
 <InfoBox />
+{#if update}
+  <UpdateDialog
+    info={update}
+    onClose={(n) => {
+      update = null;
+      if (n) notice = n;
+    }}
+  />
+{/if}
 
 <style>
   .app {

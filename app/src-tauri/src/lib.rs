@@ -5,6 +5,7 @@ mod indexer;
 mod reveal;
 mod state;
 mod thumbs;
+mod update;
 #[cfg(test)]
 mod testutil;
 
@@ -89,7 +90,10 @@ pub fn run() {
             export::cancel_extract,
             export::open_file,
             reveal::reveal,
-            reveal::reveal_menu_label
+            reveal::reveal_menu_label,
+            update::check_update,
+            update::skip_update,
+            update::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
