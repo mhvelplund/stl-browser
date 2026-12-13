@@ -14,6 +14,9 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
     struck-through eye while they are left out). Its hover text is "Show hidden items" / "Hide hidden items". It is off by
     default and remembered; see [Hidden items](features.md#hidden-items).
   - **Search** is a magnifying glass, `aria-pressed` while the bar is open.
+  - **Find duplicates** (two overlapping squares) follows Search, `aria-pressed` while duplicate results are shown. It
+    is disabled in the Models view with the hover text "Find duplicates works in the Files view"; see
+    [Find duplicates](features.md#find-duplicates).
   - **Tags** shows or hides the tag panel.
   - **Rescan** is the 🗘 glyph (U+1F5D8, in "Segoe UI Symbol"). Its label is "Rescan folder" inside a folder and
     "Rescan all" at Library.
@@ -29,11 +32,15 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   - the `tag:`, `supported:` and `hidden:` completion list (the flag terms offer `yes` and `no`).
 
   Esc closes it, and clicking the glass again closes it too.
+- **Duplicates bar** (`DupeBar.svelte`), instead of the search bar while duplicates are shown: the label "Duplicate
+  archives", the scope, the truncation note, the list/tile toggle and a close button. The results are `DupeTiles.svelte`
+  (tiles, one section per set under a header such as `3 copies · 1.5 MB`; not virtualized, the rubber band and the
+  visible range come from the DOM) or `ResultList` with its `headers` prop (header rows before each set).
 - **Title row:** the folder name (or "Library") and `folderSummary` counts.
 - **Main area:** a virtualized `TileGrid`, or in search the result grid or the compact `ResultList`. Beside it is the
   `<aside>` tag panel (`TagPanel.svelte`, about 260 px). The grid reflows by itself because it binds `clientWidth`.
 - **Empty states:** with no roots, "No folders yet" with an Add folder button. An empty folder shows "This folder is
-  empty". A search with no hits shows "No matches".
+  empty". A search with no hits shows "No matches"; duplicates with none show "No duplicates" ("Looking for duplicates…" while they load).
 - **Status bar** (`StatusBar.svelte`):
   - left: "<n> folders indexed · <models> models · <files> files", with a warning when a root is missing (the paths are
     in its `title`);
@@ -101,7 +108,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 - Backspace or Alt+Up goes up. Alt+Left goes back (Back restores the scroll position). The mouse Back button (button 3)
   goes up: `mousedown` and `mouseup` are prevented so the WebView doesn't navigate. Button 4 is left alone.
 - Ctrl+A selects all shown items. Esc closes the menu, then the completion list, then search, then clears the
-  selection.
+  selection (and a second Esc closes the duplicates).
 - Global keys are ignored while focus is in an input.
 - A drag starts after 6 px with the primary button held (`dragstart.ts`).
 
@@ -118,6 +125,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `spin.ts` | The turntable strip's url for a mesh still, frame count and hover delay |
 | `dragstart.ts` | The 6 px drag threshold |
 | `search.ts` | Highlight runs from char marks (`Array.from`), the relative "where" path, the scope label |
+| `dupes.ts` | Duplicate results: set headers (`N copies · size`), human sizes, flattening sets to hits, the truncation note |
 | `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited, hide)`: one `{ kind, inherited }` per kind, solid wins, a last hidden dot) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`), the Hidden checkbox and menu (`hideState`, `hideFrom`, `hideEntry`) |
 | `tagcomplete.ts` | `tag:`, `supported:` and `hidden:` completion: the term under the caret, matching names or `yes`/`no`, replacement |
 | `dragrun.ts` | The status-bar line for a drag that left items out (locked or too long, and hidden files) |
@@ -154,7 +162,7 @@ runtime.
 
 Wrap every access in try/catch.
 
-- `results-as-list`: search results as the compact list instead of tiles.
+- `results-as-list`: search and duplicate results as the compact list instead of tiles.
 - `tagPanel`: the tag panel is open.
 - `showHidden`: Show hidden is on (hidden items are listed, dimmed). Off when absent.
 
@@ -171,4 +179,5 @@ Some strings are pinned by tests or by the design, so change them with care:
 - the skip hint `N items share a folder with another item and are skipped`;
 - the footer `N selected`;
 - the picker title `Extract N items to`;
-- `showing first 1000`.
+- `showing first 1000`;
+- `No duplicates`, `Looking for duplicates…`, `N copies · <size>` and the disabled button's "Find duplicates works in the Files view".

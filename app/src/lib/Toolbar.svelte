@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { View } from "./api";
+  import { MODELS_TIP } from "./dupes";
   import { crumbs, type Nav } from "./nav";
 
   let {
@@ -16,6 +17,9 @@
     onShowHidden,
     searching,
     onSearch,
+    dupes,
+    dupesOff,
+    onDupes,
     tagsOpen,
     onTags,
   }: {
@@ -33,6 +37,11 @@
     onShowHidden: () => void;
     searching: boolean;
     onSearch: () => void;
+    /** Duplicate archives are shown. */
+    dupes: boolean;
+    /** Find duplicates isn't available (the Models view). */
+    dupesOff: boolean;
+    onDupes: () => void;
     tagsOpen: boolean;
     onTags: () => void;
   } = $props();
@@ -100,6 +109,21 @@
     </button>
     <button type="button" class="btn icon" class:on={searching} aria-label="Search" aria-pressed={searching} title="Search in this folder" onclick={onSearch}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M10.5 10.5 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+    </button>
+    <!-- two overlapping squares: a thing and its copy -->
+    <button
+      type="button"
+      class="btn icon"
+      class:on={dupes}
+      disabled={dupesOff}
+      aria-label="Find duplicates"
+      aria-pressed={dupes}
+      title={dupesOff ? MODELS_TIP : "Find duplicate archives in this folder"}
+      onclick={onDupes}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+        <rect x="2" y="5" width="8.5" height="8.5" rx="1.2" /><path d="M5.5 5V3.2A1.2 1.2 0 0 1 6.7 2h6.1A1.2 1.2 0 0 1 14 3.2v6.1a1.2 1.2 0 0 1-1.2 1.2H10.5" />
+      </svg>
     </button>
     <button
       type="button"

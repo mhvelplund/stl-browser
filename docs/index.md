@@ -35,7 +35,7 @@ crates/stl-core/    pure logic, no I/O
   names.rs            file kinds and name heuristics (variants, parts, image roles, parse_name, volume_name)
   resolve/            the model resolver: physical/logical trees, model detection, asset attachment, unit collapse
   vtree/              the tree type, naming rules and hover paths (mod.rs), models.rs and files.rs view builders,
-                      search.rs, filter.rs (shown endings), tags.rs, hide.rs (hidden items), export.rs (export plans),
+                      search.rs, dupes.rs (duplicate archives), filter.rs (shown endings), tags.rs, hide.rs (hidden items), export.rs (export plans),
                       locate.rs (view switch)
 crates/stl-scan/    archive access: archive.rs (ZIP/7Z/RAR behind one `Archive` trait), nested.rs, extract.rs,
                     session.rs (ExtractSession), discover.rs
@@ -45,8 +45,8 @@ crates/stl-drag/    lib.rs (Descriptor, Contents), promise.rs (top-level items, 
                     windows/ (data.rs IDataObject, stream.rs, source.rs; `prepare` MTA, `run_drag` STA);
                     macos.rs (NSFilePromiseProvider per top-level item, delegate on a background queue)
 crates/stl-index/   paths, db.rs (schema + migrations), config.rs, scanstore.rs, resolvestore.rs, views.rs,
-                    thumbstore.rs, tagstore.rs, export.rs, parity.rs; bin/stlx.rs (dev CLI)
-app/src-tauri/      Tauri shell: lib.rs (setup, `thumb` protocol), state.rs (DB, cached views, busy flags, thumbnail
+                    thumbstore.rs, tagstore.rs, export.rs, dupes.rs (archives and their members' sizes and CRCs), parity.rs; bin/stlx.rs (dev CLI)
+app/src-tauri/      Tauri shell: lib.rs (setup, `thumb` protocol), state.rs (DB, cached views, duplicate groups, busy flags, thumbnail
                     service), commands.rs, browse.rs (listings, carousels, search, tags), indexer.rs, thumbs.rs,
                     export.rs (begin_drag, extract_to, open_file)
 app/src/            SvelteKit UI (static adapter): routes/+page.svelte, components and pure modules in lib/ (see ui.md)
@@ -62,6 +62,8 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
   swapped in by the index worker after each run. The counts with hidden items left out are cached per view in
   `AppState::hide`, tagged with the views and the hidden keys' fingerprint. Per-call user data (`selected_thumb`, tags, hidden items, hidden tags) is read from the
   DB on each command, so edits need no rebuild.
+  The duplicate groups (`AppState::dupes`, read from `entries` on the first Find duplicates) are cached the same way,
+  for the views they were built from.
 
 ## Data on disk: `~/.stl-browser/`
 
