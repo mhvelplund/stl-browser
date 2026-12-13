@@ -303,36 +303,42 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 
 - **User tags** are free-form labels (green).
 - **Generated tags** come from the index, each kind with its own colour:
-  - **support** (yellow): `supported`, `unsupported`, `lychee`, `chitubox`;
+  - **Supported** (yellow): a flag, not a value (see below);
   - **creator** (red): the parser's designer handle;
   - **edition** (purple): `5e`.
 - Dot and pill order: user, support, creator, edition (`TagKind`'s `Ord`).
-- **Support and creator can be set by the user.** A set value replaces that kind's generated values on that
-  item, keeps the kind's colour and gets a pencil mark. At most one user-set value per kind per item, so setting a new
-  one replaces the old. Edition can't be set, only hidden.
-- **A wrong generated tag can be hidden** per item. Hiding `supported` on a variant folder drops the folder out of
-  `tag:supported`, but the files inside keep their own `supported` tag.
+- **Creator can be set by the user.** A set value replaces that kind's generated values on that item, keeps the
+  kind's colour and gets a pencil mark. At most one user-set value per item, so setting a new one replaces the old.
+  Edition can't be set, only hidden.
+- **Supported is an on/off flag** (`TagKind::Support` with the one name `supported`, `tags::SUPPORTED`; `tags::Flag`
+  names the flag, its search prefix and its kind). Off is the default and is simply "no tag". The user toggles it in
+  the tag panel and it is not offered in the tag-kind menu. `tagstore` refuses any other name of the support kind.
+- **A wrong generated tag can be hidden** per item. Hiding `supported` on a variant folder turns the flag off there
+  (`supported:yes` skips the folder), but the files inside keep their own generated flag.
 
 ### Generated tags (`vtree/tags.rs`, `vtree/models.rs`, `views.rs`)
 
 - Built with the views into `Info.tags` and never stored.
-- **Variant folders** get the atoms of their label (`variant_tags`: split on `+`; support words; anything else, such
-  as `finished` or a scale like `32mm`, is ignored). **Files** get the atoms of their `model_files.variant`
-  (printable files only).
-- **Models** get creator and edition from their columns, plus the support atoms all their variants have in
-  common. A model with no variants gets none. **Groups** get creator and edition from `groups.attrs` JSON.
-- **Supported and unsupported exclude each other** (`exclusive`): an item that would get both gets neither, so a model
-  with both kinds of variant has no support tag, and its variant folders and files carry their own. `lychee` and
-  `chitubox` are file formats and never conflict.
+- **Variant folders** get the Supported flag when the atoms of their label (`variant_tags`: split on `+`) include
+  `supported`, `lychee` or `chitubox` (the last two are slicer formats, so they imply support). `unsupported` gives
+  nothing and wins over the others in the same label. Anything else, such as `finished` or a scale like `32mm`, is
+  ignored. **Files** get the same from their `model_files.variant` (printable files only).
+- **Models** get creator and edition from their columns, plus the flag when every variant has it. A model with no
+  variants, or with an unsupported variant, doesn't get it; its supported variant folders and files carry their own.
+  **Groups** get creator and edition from `groups.attrs` JSON.
 - **Files-view nodes** copy tags from Models nodes (`copy_tags`). Leaves match on the same `f:` key. Folders take the
   tags their matching Models nodes (same tag key) have in common. Only Model, Variant and File nodes, and Group or
   Collection nodes that have tags, take part.
 
-### Storage and keys (`tagstore.rs`, schema v7)
+### Storage and keys (`tagstore.rs`, schema v8)
 
 - `tags(kind, name)` + `node_tags(tag_key, tag_id)` hold user tags and user-set values. `hidden_tags(tag_key, kind,
   name)` holds hides. These are user data, never rebuilt. Rows for vanished paths are kept, and a `tags` row with no
   `node_tags` left is deleted.
+- **The flag in storage:** on = a `node_tags` row (`support`/`supported`, user-set) or a generated tag; off = no tag, or
+  a `hidden_tags` row over a generated one. Migration v8 turned the old values into this: a user-set `unsupported`
+  became a hide of `supported`, `lychee` and `chitubox` became a user-set `supported`, and the old names and their
+  hides were dropped.
 - **Names are normalised:** trimmed, lowercased, whitespace runs collapsed (`tags::normalize`). Empty names are refused.
 - **The tag key** is `r:` + the real path, lowercased, with `/` turned into `\` and a trailing `\` trimmed
   (`tag_key`). Real paths, not `m:`/`f:` keys, so a tag shows in both views and survives adding an outer root. A merged
@@ -345,21 +351,32 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 ### Effective tags and search
 
 - **Effective tags** of a node = generated − hidden − generated kinds overridden by a user-set value + user-set
-  (`UserTags::effective`). Only an item's own effective tags show as dots and pills.
-- **Query parsing** (`parse_query`): `tag:word` and `tag:"two words"` terms are split out, also in Regexp mode. The
-  prefix is case-insensitive and counts only at the start of a term (`stag:x` is name text). An unterminated quote takes
-  the rest of the string, and a bare `tag:` is ignored. The remaining text is joined with single spaces.
-- **Matching:** a term matches a tag of any kind by name, and hidden tags never match. Every term must hold.
-  Inheritance (`Inherited`) carries the effective tags of all ancestors from the tree root, not only from the scope. A
-  node passes when its own tags plus the inherited ones cover every term. **A user-set value overrides everything below
-  it:** below an ancestor with a user-set support or creator value, generated tags of that kind stop matching
-  (a model set to `unsupported` drops its `supported` variants from `tag:supported`).
-- **Topmost match:** a search of only tag terms lists the topmost passing nodes and doesn't descend below a hit. With
-  a name term too, a hit must match the name and pass the tags, and the walk descends. Searching inside a folder that
-  already has the tag returns its direct children. An empty query with no tag terms returns nothing.
+  (`UserTags::effective`; the flag has no competing values, so it is on when generated and not hidden, or user-set).
+  Only an item's own effective tags show as dots and pills.
+- **Query parsing** (`parse_query`): `tag:word`, `tag:"two words"` and `supported:yes|no` terms are split out, also in
+  Regexp mode. The prefixes are case-insensitive and count only at the start of a term (`stag:x` is name text). An
+  unterminated quote takes the rest of the string, and a bare `tag:` or a `supported:` with anything but `yes` or `no`
+  is ignored. The remaining text is joined with single spaces. `ParsedQuery` has `tags` and `flags`.
+- **Tag matching:** a `tag:` term matches a tag of any kind except the flag by name (`tag:supported` finds nothing; the
+  flag has its own prefix), and hidden tags never match. Every term must hold. Inheritance (`Inherited`) carries the
+  effective tags of all ancestors from the tree root, not only from the scope. A node passes when its own tags plus
+  the inherited ones cover every term. **A user-set creator overrides everything below it:** below an ancestor with a
+  user-set creator, generated creators stop matching. The flag is never overridden, it only turns on.
+- **`supported:yes`** passes a node that has the flag or inherits it from an ancestor, like a tag term.
+- **`supported:no`** passes a node when neither it nor any ancestor nor any descendant has the flag, and it holds at
+  least one printable file (a File node of kind model or scene; so it works in both views). So `supported:no` alone
+  lists the topmost folders whose whole content is unsupported: a model with mixed variants isn't a hit but its
+  unsupported variant is, and image folders, docs and folders without printable files never are. The subtree facts are
+  memoised per node for the search (the Models tree is a DAG), and only when a `no` term is present. `yes` and `no`
+  together find nothing.
+- **Topmost match:** a search of only tag and flag terms lists the topmost passing nodes and doesn't descend below a
+  hit. With a name term too, a hit must match the name and pass the terms, and the walk descends. Searching inside a
+  folder that already has the tag or the flag returns its direct children. An empty query with no tag or flag terms
+  returns nothing.
 - **Completion** (`tagcomplete.ts`): once the term under the caret is `tag:` plus one character, the bar lists known
-  names (`all_tags`, deduped across kinds) with that prefix. Up/Down select, Tab or a click replaces the whole term
-  (quoted when the name has a space, plus one space), and Esc closes the list before it closes search. The list reloads
+  names (`all_tags`, deduped across kinds, flag excluded) with that prefix. After `supported:` it lists `yes` and `no`
+  with nothing typed yet, narrowed by what is typed. Up/Down select, Tab or a click replaces the whole term (a tag
+  quoted when the name has a space, plus one space), and Esc closes the list before it closes search. The list reloads
   when the search field gets focus.
 
 ### Commands
@@ -367,7 +384,10 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - One node is addressed as `(view, path, name)`, where `name == ""` means the folder at `path` itself.
 - `node_tags` returns `own`, `inherited` (each ancestor's own effective tags, root down to the parent, with that
   folder's path as `from`) and `hidden`. `add_tag`, `remove_tag`, `hide_tag` and `unhide_tag` take `kind` and `tag`.
-  `all_tags` returns the stored names plus the distinct generated names of the Models tree.
+  `all_tags` returns the stored names plus the distinct generated names of the Models tree, without the flag.
+- **Toggling Supported** uses `edit_tags` with kind `support` and tag `supported`: on is `fill` (unhide where hidden,
+  else set), off is `remove` (delete the user-set one and hide the generated one). It works on one item or a
+  selection.
 - `Item.tags` (`TagView { kind, name, byUser }`) is the node's own effective tags. User tags and hides are read per
   call, like `selected_thumb`, so an edit needs no tree rebuild. Editing during an index run is allowed, because keys
   are paths, not entry ids.

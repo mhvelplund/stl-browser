@@ -31,22 +31,41 @@ fn tag_key_normalises_separators() {
 
 #[test]
 fn variant_atoms() {
-    assert_eq!(
-        variant_tags("supported+25mm"),
-        vec![tag(TagKind::Support, "supported", false)]
-    );
+    let sup = vec![tag(TagKind::Support, "supported", false)];
+    assert_eq!(variant_tags("supported+25mm"), sup);
     assert!(variant_tags("25mm").is_empty());
-    assert!(variant_tags("unsupported+32mm") == vec![tag(TagKind::Support, "unsupported", false)]);
-    assert_eq!(variant_tags("lychee"), vec![tag(TagKind::Support, "lychee", false)]);
+    assert!(variant_tags("unsupported+32mm").is_empty());
+    assert_eq!(variant_tags("lychee"), sup);
+    assert_eq!(variant_tags("chitubox+25mm"), sup);
+    assert_eq!(variant_tags("supported+lychee"), sup);
+    assert!(variant_tags("supported+unsupported").is_empty());
     assert!(variant_tags("").is_empty());
     assert!(variant_tags("finished").is_empty());
 }
 
 #[test]
-fn exclusive_drops_conflicts() {
-    let s = |n: &str| tag(TagKind::Support, n, false);
-    assert_eq!(exclusive(vec![s("supported"), s("unsupported"), s("lychee")]), vec![s("lychee")]);
-    assert_eq!(exclusive(vec![s("lychee"), s("lychee")]), vec![s("lychee")]);
+fn flag_names() {
+    assert_eq!(Flag::parse("Supported"), Some(Flag::Supported));
+    assert_eq!(Flag::parse("tag"), None);
+    assert_eq!(Flag::Supported.key(), "supported");
+    assert_eq!(Flag::Supported.kind(), TagKind::Support);
+    assert_eq!(Flag::Supported.name(), SUPPORTED);
+}
+
+#[test]
+fn parse_query_flags() {
+    let p = parse_query(r#"arm supported:yes SUPPORTED:No supported:"Yes" tag:x"#);
+    assert_eq!(p.text, "arm");
+    assert_eq!(p.tags, vec!["x"]);
+    assert_eq!(p.flags, vec![(Flag::Supported, true), (Flag::Supported, false), (Flag::Supported, true)]);
+    for q in ["supported:", "supported:maybe", "supported:\"\""] {
+        let p = parse_query(q);
+        assert!(p.flags.is_empty(), "{q}");
+        assert_eq!(p.text, "", "{q}");
+    }
+    let p = parse_query("xsupported:yes");
+    assert!(p.flags.is_empty());
+    assert_eq!(p.text, "xsupported:yes");
 }
 
 #[test]
@@ -226,11 +245,11 @@ fn only_the_owner_shows_user_tags_and_hides() {
     let s = shadows();
     let mut u = UserTags::default();
     let tinmen = tag(TagKind::User, "tinmen", true);
-    u.set.insert(tag_key(r"D:\M\Coll\Orc"), vec![tinmen.clone(), tag(TagKind::Support, "unsupported", true)]);
+    u.set.insert(tag_key(r"D:\M\Coll\Orc"), vec![tinmen.clone(), tag(TagKind::Support, "supported", true)]);
     u.hidden.insert(tag_key(r"D:\M\Coll\Orc"), vec![(TagKind::Support, "supported".into())]);
     u.set.insert(tag_key(r"D:\M\Coll\A"), vec![tinmen.clone()]);
     let eff = |id: usize| u.effective(&s.t.nodes[id]);
-    assert_eq!(eff(s.orc), [tinmen.clone(), tag(TagKind::Support, "unsupported", true)]);
+    assert_eq!(eff(s.orc), [tinmen.clone(), tag(TagKind::Support, "supported", true)]);
     assert!(eff(s.images).is_empty());
     assert!(eff(s.arms).is_empty());
     assert!(eff(s.legs).is_empty());

@@ -77,6 +77,20 @@ fn hide_and_unhide() {
 }
 
 #[test]
+fn support_only_accepts_the_supported_flag() {
+    let (_d, conn) = open();
+    let k = keys(&["r:a"]);
+    assert!(tagstore::add(&conn, &k, TagKind::Support, "lychee").is_err());
+    assert!(tagstore::add(&conn, &k, TagKind::Support, "unsupported").is_err());
+    assert!(tagstore::hide(&conn, &k, TagKind::Support, "lychee").is_err());
+    assert!(tagstore::load(&conn).unwrap().set.is_empty());
+    tagstore::add(&conn, &k, TagKind::Support, " Supported ").unwrap();
+    assert_eq!(tagstore::load(&conn).unwrap().set["r:a"][0].name, "supported");
+    tagstore::remove(&conn, &k, TagKind::Support, "supported").unwrap();
+    assert!(tagstore::names(&conn).unwrap().is_empty());
+}
+
+#[test]
 fn edition_and_empty_are_refused() {
     let (_d, conn) = open();
     let k = keys(&["r:a"]);

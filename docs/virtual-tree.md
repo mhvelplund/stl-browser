@@ -127,7 +127,7 @@ These are written by the resolver and rebuilt on every index, so user data never
   owner. A wrong generated tag on a shadowed node therefore can't be hidden. Siblings whose shared folder isn't their
   parent's path (two models from loose files in one folder below a group with its own folder) still share user tags and
   hides. Generated tags are given per node and are never shared.
-- **Generated tags** (support, creator, edition) are derived from the resolved tables when the views are built
+- **Generated tags** (the Supported flag, creator, edition) are derived from the resolved tables when the views are built
   and are not stored. A user tag on a folder counts for everything below it in search, but only the tagged item shows
   dots and pills.
 

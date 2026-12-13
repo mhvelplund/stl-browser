@@ -125,6 +125,10 @@ when a review defers them.
     masking a generated one, or an ancestor walk that stops at an unresolved segment.
   - `node_tags` echoes the caller's casing in `from`.
   - `tag:` terms collapse runs of whitespace in the name part of the query.
+  - A user-set `unsupported` used to mask generated `supported` tags below it; the flag only turns on, so after the v8
+    migration such a node is off itself but its supported variants below still match `supported:yes`.
+  - `supported:no` walks the whole subtree of each candidate once (memoised), which is slow on a first search over a
+    very large library.
 - **Tag store:** an unknown kind in a row is dropped silently, `hide` accepts any kind, and a user tag on a vanished
   path is kept for good.
 - **Generated tags:** the Files-view copy skips Image and Locked nodes when matching by path, and `groups.attrs` JSON
@@ -133,7 +137,7 @@ when a review defers them.
 ## Ideas not built yet
 
 - A tag manager: rename, merge or delete a tag everywhere.
-- Filters other than `tag:` terms (such as "has no picture"), and negation (`-tag:x`).
+- Filters other than `tag:` and `supported:` terms (such as "has no picture"), and negation (`-tag:x`).
 - Catalog id as a tag.
 - Showing inherited tags as dots.
 - Searching file contents or readmes, saved searches, and search history.

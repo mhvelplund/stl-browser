@@ -359,6 +359,7 @@ pub fn edit_tags(state: tauri::State<'_, AppState>, view: View, targets: Vec<Tar
 }
 
 /// The user-set tags in use plus every generated tag in the Models tree, sorted by (kind, name).
+/// Flags such as Supported are left out: they are searched with their own prefix.
 pub fn all_tags_impl(state: &AppState) -> Result<Vec<TagView>, String> {
     let views = state.views()?;
     let mut all: Vec<stl_core::vtree::tags::Tag> = {
@@ -369,6 +370,7 @@ pub fn all_tags_impl(state: &AppState) -> Result<Vec<TagView>, String> {
     .map(|(kind, name)| stl_core::vtree::tags::Tag { kind, name, by_user: true })
     .collect();
     all.extend(views.generated.iter().cloned());
+    all.retain(|t| stl_core::vtree::tags::Flag::of_kind(t.kind).is_none());
     all.sort();
     all.dedup();
     Ok(all.iter().map(TagView::from).collect())

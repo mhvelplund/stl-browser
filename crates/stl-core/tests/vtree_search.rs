@@ -1,6 +1,6 @@
 //! Name search over a view tree: the three modes, case, char ranges and the walk.
 use stl_core::vtree::search::*;
-use stl_core::vtree::tags::{Tag, TagKind};
+use stl_core::vtree::tags::{Flag, Tag, TagKind};
 use stl_core::vtree::{NodeId, NodeKind, Tree};
 
 fn f(q: &str, mode: Mode, cs: bool, text: &str) -> Option<Vec<(usize, usize)>> {
@@ -105,7 +105,7 @@ fn label_field_marks_map_to_name() {
 }
 
 fn none() -> TagFilter<'static> {
-    TagFilter { terms: &[], own: &|_| Vec::new(), start: Inherited::default() }
+    TagFilter { flags: &[], terms: &[], own: &|_| Vec::new(), start: Inherited::default() }
 }
 
 fn tag(kind: TagKind, name: &str, by_user: bool) -> Tag {
@@ -151,7 +151,7 @@ fn tag_only_search_stops_at_topmost() {
     let fx = tagged();
     let own = own_of(&fx.t);
     let want = terms(&["tinmen"]);
-    let filter = TagFilter { terms: &want, own: &own, start: Inherited::default() };
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
     let (hits, truncated) = search(&fx.t, 0, &[], None, Field::Name, &|_| true, &filter, 100);
     assert_eq!(ids(&hits), [fx.legion]);
     assert!(!truncated);
@@ -163,7 +163,7 @@ fn tag_and_name_search_finds_inside() {
     let fx = tagged();
     let own = own_of(&fx.t);
     let want = terms(&["tinmen"]);
-    let filter = TagFilter { terms: &want, own: &own, start: Inherited::default() };
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     let (hits, _) = search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100);
     assert_eq!(ids(&hits), [fx.arm]);
@@ -177,7 +177,7 @@ fn scope_inside_tagged_folder_lists_children() {
     let want = terms(&["tinmen"]);
     let scope = segs(&["vol", "legion"]);
     let start = Inherited::along(&fx.t, &scope, &own);
-    let filter = TagFilter { terms: &want, own: &own, start };
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start };
     let (hits, _) = search(&fx.t, fx.legion, &scope, None, Field::Name, &|_| true, &filter, 100);
     assert_eq!(ids(&hits), [fx.warrior]);
 }
@@ -191,7 +191,7 @@ fn user_override_masks_generated_below() {
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     let run = |q: &[&str]| {
         let want = terms(q);
-        let filter = TagFilter { terms: &want, own: &own, start: Inherited::default() };
+        let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
         ids(&search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100).0)
     };
     assert!(run(&["acme"]).is_empty());
@@ -203,7 +203,7 @@ fn all_terms_required() {
     let fx = tagged();
     let own = own_of(&fx.t);
     let want = terms(&["tinmen", "supported"]);
-    let filter = TagFilter { terms: &want, own: &own, start: Inherited::default() };
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
     assert!(search(&fx.t, 0, &[], None, Field::Name, &|_| true, &filter, 100).0.is_empty());
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     assert!(search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100).0.is_empty());
@@ -223,7 +223,7 @@ fn own_is_never_read_without_tag_terms() {
         calls.set(calls.get() + 1);
         fx.t.nodes[id].info.tags.clone()
     };
-    let filter = TagFilter { terms: &[], own: &own, start: Inherited::default() };
+    let filter = TagFilter { flags: &[], terms: &[], own: &own, start: Inherited::default() };
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     let (hits, _) = search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100);
     assert_eq!(ids(&hits), [fx.arm, fx.other_arm]);
@@ -247,7 +247,7 @@ fn user_value_masks_generated_inherited_from_above() {
     let m = Matcher::new("arm", Mode::Word, false).unwrap();
     let run = |q: &[&str]| {
         let want = terms(q);
-        let filter = TagFilter { terms: &want, own: &own, start: Inherited::default() };
+        let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
         ids(&search(&t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100).0)
     };
     assert_eq!(run(&["acme"]), [arm_b]);
@@ -256,7 +256,7 @@ fn user_value_masks_generated_inherited_from_above() {
     let scope = segs(&["vol", "warrior", "a"]);
     let start = Inherited::along(&t, &scope, &own);
     let want = terms(&["acme"]);
-    let filter = TagFilter { terms: &want, own: &own, start };
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start };
     assert!(search(&t, va, &scope, Some(&m), Field::Name, &|_| true, &filter, 100).0.is_empty());
 }
 
@@ -272,6 +272,97 @@ fn along_skips_a_file_with_the_folders_name() {
     let own = own_of(&t);
     let scope = segs(&["vol", "legion"]);
     let want = terms(&["tinmen"]);
-    let filter = TagFilter { terms: &want, own: &own, start: Inherited::along(&t, &scope, &own) };
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::along(&t, &scope, &own) };
     assert_eq!(ids(&search(&t, legion, &scope, None, Field::Name, &|_| true, &filter, 100).0), [arm]);
+}
+
+struct Flagged {
+    t: Tree,
+    pack: NodeId,
+    warrior: NodeId,
+    sup: NodeId,
+    unsup: NodeId,
+    mage: NodeId,
+    notes: NodeId,
+}
+
+/// `vol/{pack/{warrior/{sup/arm.stl (supported), unsup/arm.stl}, mage/arm.stl (supported)}, notes/readme.pdf, empty}`.
+fn flagged() -> Flagged {
+    let mut t = Tree::new();
+    let vol = t.add(0, "vol", NodeKind::Volume);
+    let pack = t.add(vol, "pack", NodeKind::Folder);
+    let warrior = t.add(pack, "warrior", NodeKind::Model);
+    let sup = t.add(warrior, "sup", NodeKind::Variant);
+    let unsup = t.add(warrior, "unsup", NodeKind::Variant);
+    let mage = t.add(pack, "mage", NodeKind::Model);
+    let notes = t.add(vol, "notes", NodeKind::Folder);
+    t.add(vol, "empty", NodeKind::Folder);
+    for (parent, name, kind, on) in [(sup, "arm.stl", "model", true), (unsup, "arm.stl", "model", false), (mage, "arm.stl", "model", true), (notes, "readme.pdf", "doc", false)] {
+        let id = t.add(parent, name, NodeKind::File);
+        t.nodes[id].info.file_kind = Some(kind.to_string());
+        if on {
+            t.nodes[id].info.tags = vec![tag(TagKind::Support, "supported", false)];
+        }
+    }
+    t.nodes[sup].info.tags = vec![tag(TagKind::Support, "supported", false)];
+    t.nodes[mage].info.tags = vec![tag(TagKind::Support, "supported", false)];
+    Flagged { t, pack, warrior, sup, unsup, mage, notes }
+}
+
+fn run_flags(fx: &Flagged, flags: &[(Flag, bool)], scope: &[&str], from: NodeId) -> Vec<NodeId> {
+    let own = own_of(&fx.t);
+    let scope = segs(scope);
+    let filter = TagFilter { flags, terms: &[], own: &own, start: Inherited::along(&fx.t, &scope, &own) };
+    ids(&search(&fx.t, from, &scope, None, Field::Name, &|_| true, &filter, 100).0)
+}
+
+#[test]
+fn supported_yes_lists_topmost_flagged() {
+    let fx = flagged();
+    assert_eq!(run_flags(&fx, &[(Flag::Supported, true)], &[], 0), [fx.sup, fx.mage]);
+}
+
+#[test]
+fn supported_no_lists_topmost_fully_unsupported() {
+    let fx = flagged();
+    // the model mixes variants so its unsupported variant is the hit; docs and empty folders never are
+    assert_eq!(run_flags(&fx, &[(Flag::Supported, false)], &[], 0), [fx.unsup]);
+    assert_ne!(fx.warrior, fx.pack);
+    assert_ne!(fx.notes, fx.unsup);
+}
+
+#[test]
+fn yes_and_no_together_give_nothing() {
+    let fx = flagged();
+    assert!(run_flags(&fx, &[(Flag::Supported, true), (Flag::Supported, false)], &[], 0).is_empty());
+}
+
+#[test]
+fn supported_scope_inherits_the_flag() {
+    let fx = flagged();
+    let hits = run_flags(&fx, &[(Flag::Supported, true)], &["vol", "pack", "mage"], fx.mage);
+    assert_eq!(hits.len(), 1);
+    assert!(run_flags(&fx, &[(Flag::Supported, false)], &["vol", "pack", "mage"], fx.mage).is_empty());
+}
+
+#[test]
+fn flag_with_name_term_finds_inside() {
+    let fx = flagged();
+    let own = own_of(&fx.t);
+    let m = Matcher::new("arm", Mode::Word, false).unwrap();
+    let run = |want: bool| {
+        let filter = TagFilter { flags: &[(Flag::Supported, want)], terms: &[], own: &own, start: Inherited::default() };
+        search(&fx.t, 0, &[], Some(&m), Field::Name, &|_| true, &filter, 100).0.len()
+    };
+    assert_eq!(run(true), 2);
+    assert_eq!(run(false), 1);
+}
+
+#[test]
+fn tag_terms_skip_the_flag_kind() {
+    let fx = flagged();
+    let own = own_of(&fx.t);
+    let want = terms(&["supported"]);
+    let filter = TagFilter { flags: &[], terms: &want, own: &own, start: Inherited::default() };
+    assert!(search(&fx.t, 0, &[], None, Field::Name, &|_| true, &filter, 100).0.is_empty());
 }

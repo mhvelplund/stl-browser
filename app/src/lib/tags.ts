@@ -5,7 +5,7 @@ export const KIND_ORDER: TagKind[] = ["user", "support", "creator", "edition"];
 
 export const KIND_LABEL: Record<TagKind, string> = {
   user: "Tag",
-  support: "Support",
+  support: "Supported",
   creator: "Creator",
   edition: "Edition",
 };
@@ -54,4 +54,24 @@ export function mergeTags(targets: TargetTags[]): { tags: MergedTag[]; total: nu
   const tags = groupByKind([...by.values()]).flatMap(([, ts]) => ts as MergedTag[]);
   for (const m of tags) m.faded = m.count < editable.length;
   return { tags, total: editable.length, skipped: targets.filter((t) => !t.editable && !t.covered).length };
+}
+
+/** A flag (Supported) over one or more targets: on for all, off for all, or mixed. */
+export type FlagState = "on" | "off" | "mixed";
+
+/** The state of the Supported flag from each editable target's own tags. */
+export function supportedState(owns: Tag[][]): FlagState {
+  if (owns.length === 0) return "off";
+  const on = owns.filter((own) => own.some((t) => t.kind === "support")).length;
+  return on === 0 ? "off" : on === owns.length ? "on" : "mixed";
+}
+
+/** What clicking the toggle does: turn it off when it is on everywhere, else on for all. */
+export function flagOp(state: FlagState): "fill" | "remove" {
+  return state === "on" ? "remove" : "fill";
+}
+
+/** The tags without the flag kinds, which the toggle shows instead of pills. */
+export function withoutFlags<T extends Tag>(tags: T[]): T[] {
+  return tags.filter((t) => t.kind !== "support");
 }

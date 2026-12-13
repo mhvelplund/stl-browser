@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dotKinds, groupByKind, KIND_LABEL, mergeTags, removalAction } from "./tags.ts";
+import { dotKinds, flagOp, groupByKind, KIND_LABEL, mergeTags, removalAction, supportedState, withoutFlags } from "./tags.ts";
 
 const t = (kind: any, name: string, byUser = false) => ({ kind, name, byUser });
 
@@ -24,6 +24,7 @@ test("group by kind sorts the names inside a kind", () => {
 test("kind labels", () => {
   assert.equal(KIND_LABEL.user, "Tag");
   assert.equal(KIND_LABEL.edition, "Edition");
+  assert.equal(KIND_LABEL.support, "Supported");
 });
 
 test("removing a user-set tag deletes it, a generated one is hidden", () => {
@@ -58,4 +59,22 @@ test("merge: targets that can't be tagged are left out; covered ones aren't skip
   assert.deepEqual(m.tags.map((x) => x.name), ["a"]);
   assert.equal(m.total, 1);
   assert.equal(m.skipped, 1);
+});
+
+test("the supported toggle is on, off or mixed over the editable targets", () => {
+  const on = [t("support", "supported", true)];
+  assert.equal(supportedState([]), "off");
+  assert.equal(supportedState([[], [t("user", "a")]]), "off");
+  assert.equal(supportedState([on, [t("support", "supported")]]), "on");
+  assert.equal(supportedState([on, []]), "mixed");
+});
+
+test("a click turns the flag off only when it is on everywhere", () => {
+  assert.equal(flagOp("on"), "remove");
+  assert.equal(flagOp("off"), "fill");
+  assert.equal(flagOp("mixed"), "fill");
+});
+
+test("the flag kind is left out of pill lists", () => {
+  assert.deepEqual(withoutFlags([t("support", "supported"), t("user", "a")]).map((x) => x.name), ["a"]);
 });
