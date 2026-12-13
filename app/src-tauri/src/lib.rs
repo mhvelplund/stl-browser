@@ -46,6 +46,10 @@ pub fn run() {
                     });
                     let _ = s.thumbs.set(thumbs::ThumbService::new(&s.app_dir, notify));
                     app.manage(s);
+                    // tauri.conf.json's plain "STL Browser" shows until here
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.set_title(&commands::window_title());
+                    }
                 }
                 Err(e) => {
                     app.dialog()
@@ -60,6 +64,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::version::app_version,
             commands::list_folder,
             commands::locate,
             commands::search,

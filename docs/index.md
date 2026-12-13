@@ -159,3 +159,7 @@ Tag keys use real paths so a tag means the same thing in both views and survives
   job attaches all four files to the release, so a failed build publishes nothing. Pull requests run
   `.github/workflows/ci.yml`: the Rust and UI tests on both Windows and macOS. A version set by hand that has no tag yet is released as it is. Internal path
   dependencies don't pin a `version`, so a bump doesn't break them.
+- **The running version** is `commands::app_version()` in `app/src-tauri` (`CARGO_PKG_VERSION`, the workspace
+  version). Commitizen keeps it equal to `tauri.conf.json`'s `version`, and a test in `commands.rs` checks they match;
+  never hard-code a version. It is in the window title (`commands::window_title()`), and the UI gets it from the
+  `app_version` command (`appVersion()` in `api.ts`) or `AppInfo.version`.
