@@ -68,7 +68,7 @@ Cargo workspace (`crates/*` + `app/src-tauri`), layered so I/O stays out of the 
   - `macos.rs`: one `NSFilePromiseProvider` per top-level item; Finder calls the delegate on a background
     `NSOperationQueue`. Needs a real Mac and mouse to test.
 - `crates/stl-index`: `~/.stl-browser/index.db` (SQLite, WAL). `config.rs` reads `~/.stl-browser/config.yaml`
-  (`shown_extensions`, once at startup); `db.rs` holds schema + migrations; `scanstore.rs` holds
+  (`shown_extensions`, `check_for_updates`, once at startup); `db.rs` holds schema + migrations; `scanstore.rs` holds
   `add_root` / `scan_root` (incremental rescan by size, mtime and folder file-name fingerprint; errored sources retried;
   vanished sources deleted; a root inside another root is skipped); `resolvestore.rs` holds `index_all` (scan, then
   re-resolve changed collections per (root, collection)); `views.rs` loads rows and builds both views (inner roots
@@ -76,7 +76,8 @@ Cargo workspace (`crates/*` + `app/src-tauri`), layered so I/O stays out of the 
   failed and jobs; `tagstore.rs` reads and writes user tags and hides (keyed by real path); `export.rs` locates an export plan's files and writes them to a folder (Extract to…); `parity.rs` backs `stlx parity`. `bin/stlx.rs` is the dev CLI.
 - `app/src-tauri`: Tauri shell (`lib.rs` setup and the `thumb` protocol, `state.rs` with the cached view trees, the
   index busy flag and the thumbnail service, `commands.rs`, `browse.rs` for `list_folder` and carousel slots,
-  `indexer.rs` for background index runs, `thumbs.rs` for thumbnail requests, workers and `thumb-ready`, `export.rs` for `begin_drag` and `extract_to`).
+  `indexer.rs` for background index runs, `thumbs.rs` for thumbnail requests, workers and `thumb-ready`, `export.rs` for `begin_drag` and `extract_to`,
+  `update.rs` for the startup update check against GitHub releases and Update now; the fetch is injected so tests never hit the network).
   `app/src/routes/+page.svelte` plus `app/src/lib/` (components, and pure `grid`/`nav`/`items`/`indexrun`/`carousel`/`selection`/`band`
   modules with tests):
   SvelteKit UI with the static adapter.

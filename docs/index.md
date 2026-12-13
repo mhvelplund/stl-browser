@@ -48,7 +48,8 @@ crates/stl-index/   paths, db.rs (schema + migrations), config.rs, scanstore.rs,
                     thumbstore.rs, tagstore.rs, export.rs, dupes.rs (archives and their members' sizes and CRCs), parity.rs; bin/stlx.rs (dev CLI)
 app/src-tauri/      Tauri shell: lib.rs (setup, `thumb` protocol), state.rs (DB, cached views, duplicate groups, busy flags, thumbnail
                     service), commands.rs, browse.rs (listings, carousels, search, tags, `folder_info`), indexer.rs, thumbs.rs,
-                    export.rs (begin_drag, extract_to, open_file)
+                    export.rs (begin_drag, extract_to, open_file), update.rs (startup update check: release parsing,
+                    notes, installer download)
 app/src/            SvelteKit UI (static adapter): routes/+page.svelte, components and pure modules in lib/ (see ui.md)
 ```
 
@@ -57,7 +58,7 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
 - **Commands** follow the `*_impl(state, …)` pattern: the `#[tauri::command]` wrapper calls a plain function that
   tests can call on an `AppState`. Slow commands are `#[tauri::command(async)]`. DTOs are serde `camelCase`, and the
   same shapes are mirrored in `app/src/lib/api.ts`.
-- **Events:** `index-progress`, `index-done`, `thumb-ready`, `extract-progress`, `extract-done`.
+- **Events:** `index-progress`, `index-done`, `thumb-ready`, `extract-progress`, `extract-done`, `update-progress`.
 - **The tree cache:** both view trees and their per-node counts are built once (on first use) into `AppState` and
   swapped in by the index worker after each run. The counts with hidden items left out are cached per view in
   `AppState::hide`, tagged with the views and the hidden keys' fingerprint. Per-call user data (`selected_thumb`, tags, hidden items, hidden tags) is read from the
@@ -81,7 +82,8 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
     path strings, never by row ids (ids change on every re-index). Rows for vanished paths are kept.
   - **Thumbnail bookkeeping:** `thumbs(entry_id, cache_rel, status, error)`, cascading with its entry.
 - **`thumbs/<location>/<content>.jpg`**: the regenerable thumbnail cache (see [`features.md`](features.md#thumbnails-and-the-carousel)).
-- **`config.yaml`**: `shown_extensions`, read once at startup.
+- **`config.yaml`**: `shown_extensions` and `check_for_updates`, read once at startup.
+- **Settings keys** (`settings` table): `update.skipped`, the release version the user chose to skip.
 - **`spot-checks.json`** (optional): `stlx parity` spot checks, kept out of the repo because they name real data.
 
 **Schema changes** go through `MIGRATIONS` in `crates/stl-index/src/db.rs`: append a step, bump `SCHEMA_VERSION`, and
@@ -111,7 +113,9 @@ Tag keys use real paths so a tag means the same thing in both views and survives
 - **Only one index run and one extraction at a time** (guards on `AppState`).
 - **The UI thread never extracts.** Index runs, extraction and thumbnails run on their own threads with their own DB
   connections. Drag data is served from the MTA.
-- **Nothing is fetched at runtime** (offline fonts, no CDN).
+- **The only network calls** are the startup update check against the GitHub releases API (turned off with
+  `check_for_updates: false` in `config.yaml`) and the installer download when the user picks Update now. Fonts are
+  local and the UI fetches nothing (no CDN). Tests never touch the network: the fetch and download are passed in.
 - **Discovery skips dot-folders.** `.3d-model-library\` folders belong to another tool; leave them alone.
 - **No real names in the repo.** Tests and docs use invented collection, studio and model names.
 

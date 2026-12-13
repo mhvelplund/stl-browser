@@ -38,4 +38,21 @@ fn broken_yaml_gives_defaults_and_a_warning() {
     let c = load_from(dir.path());
     assert_eq!(c.shown, Shown::defaults());
     assert!(c.warning.unwrap().contains(FILE_NAME));
+    assert!(c.check_for_updates);
+}
+
+#[test]
+fn update_check_is_on_by_default_and_can_be_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    // the template has it on, spelled out
+    assert!(load_from(dir.path()).check_for_updates);
+    let text = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
+    assert!(text.contains("check_for_updates: true"), "{text}");
+    assert!(load_from(dir.path()).check_for_updates);
+    std::fs::write(dir.path().join(FILE_NAME), "shown_extensions: [stl]\n").unwrap();
+    assert!(load_from(dir.path()).check_for_updates);
+    std::fs::write(dir.path().join(FILE_NAME), "check_for_updates: false\n").unwrap();
+    let c = load_from(dir.path());
+    assert!(!c.check_for_updates);
+    assert_eq!(c.shown, Shown::defaults());
 }
