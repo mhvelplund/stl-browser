@@ -44,6 +44,13 @@ when a review defers them.
 
 - **The startup error dialog** has never been exercised. `app_dir()` panics if `~/.stl-browser` can't be created.
 - **`config.yaml` changes need a restart.** There is no settings UI.
+- **Navigation can be lost under rapid input.** `nav` only changes when a listing arrives, so two quick Backspaces go
+  up one level, and an `index-done` reload that lands mid-navigation drops the click.
+- **`Listing.path` echoes the request's casing.** It's harmless today because the UI always sends tree names.
+- **"files" means two things on screen.** The footer counts every indexed entry, while the title and tiles count only
+  mesh files.
+- **Selecting a tile hides the last index result** in the status bar until the selection clears.
+- **Folders that hold only hidden files** show as empty folders, in both views.
 
 ## Update check
 
@@ -60,13 +67,6 @@ when a review defers them.
 - **Cancel doesn't interrupt a blocked read**: the flag is checked between chunks, so on a stalled connection the
   backend stops only when the 30 s read timeout fires (the dialog has closed already).
 - **Checking again needs a restart**; there is no "Check for updates" command.
-- **Navigation can be lost under rapid input.** `nav` only changes when a listing arrives, so two quick Backspaces go
-  up one level, and an `index-done` reload that lands mid-navigation drops the click.
-- **`Listing.path` echoes the request's casing.** It's harmless today because the UI always sends tree names.
-- **"files" means two things on screen.** The footer counts every indexed entry, while the title and tiles count only
-  mesh files.
-- **Selecting a tile hides the last index result** in the status bar until the selection clears.
-- **Folders that hold only hidden files** show as empty folders, in both views.
 
 ## Thumbnails
 
