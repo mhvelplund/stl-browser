@@ -2,7 +2,19 @@
   import { untrack } from "svelte";
   import * as api from "./api";
   import type { EditOp, NodeTags, Owner, Tag, TagKind, Target, TargetTags, View } from "./api";
-  import { flagOp, groupByKind, KIND_LABEL, mergeTags, removalAction, supportedState, withoutFlags, type FlagState, type MergedTag } from "./tags";
+  import {
+    flagOp,
+    groupByKind,
+    hideFrom,
+    hideState,
+    KIND_LABEL,
+    mergeTags,
+    removalAction,
+    supportedState,
+    withoutFlags,
+    type FlagState,
+    type MergedTag,
+  } from "./tags";
   import TagPill from "./TagPill.svelte";
 
   let {
@@ -66,6 +78,24 @@
   $effect(() => {
     if (supportedBox) supportedBox.indeterminate = supported === "mixed";
   });
+
+  /** The Hidden checkbox (hidden items, not hidden tags): checked for items hidden themselves. */
+  const hidden: FlagState = $derived(
+    multi ? hideState(many ?? []) : data ? (data.hide === "own" ? "on" : "off") : "off",
+  );
+  /** The folder a single item is hidden through when it isn't hidden itself. */
+  const hiddenFrom = $derived(!multi && data?.hide === "inherited" ? hideFrom(data.hideFrom) : null);
+  let hiddenBox: HTMLInputElement | undefined = $state();
+  $effect(() => {
+    if (hiddenBox) hiddenBox.indeterminate = hidden === "mixed";
+  });
+
+  function toggleHidden() {
+    const op = flagOp(hidden);
+    return edit("change Hidden", async () => {
+      await api.editTags(view, multi ? targets : [{ path, name }], op, "hidden", "hidden");
+    });
+  }
 
   function toggleSupported() {
     const op = flagOp(supported);
@@ -179,6 +209,16 @@
   </label>
 {/snippet}
 
+{#snippet hiddenToggle()}
+  <label class="flag" title="Hide the item and everything in it, unless Show hidden is on">
+    <input bind:this={hiddenBox} type="checkbox" checked={hidden === "on"} disabled={locked} onchange={toggleHidden} />
+    Hidden
+    {#if hiddenFrom}
+      <span class="hint">via {hiddenFrom}</span>
+    {/if}
+  </label>
+{/snippet}
+
 {#snippet addForm()}
   <form class="add" onsubmit={add}>
     <select bind:value={kind} aria-label="Tag kind" disabled={locked}>
@@ -199,6 +239,7 @@
       <p class="hint">{skippedHint(merged.skipped)}</p>
     {/if}
     {@render supportedToggle()}
+    {@render hiddenToggle()}
     <section>
       <h3>Tags</h3>
       {#if mergedGroups.length}
@@ -237,6 +278,7 @@
       </p>
     {/if}
     {@render supportedToggle()}
+    {@render hiddenToggle()}
     <section>
       <h3>Tags</h3>
       {#if groups.length}
@@ -267,7 +309,7 @@
     {/if}
     {#if data && withoutFlags(data.hidden).length}
       <section>
-        <h3>Hidden</h3>
+        <h3>Removed tags</h3>
         {#each withoutFlags(data.hidden) as t (t.kind + ":" + t.name)}
           <div class="row hidden">
             <TagPill tag={t} />

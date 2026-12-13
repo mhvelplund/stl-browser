@@ -12,6 +12,8 @@
     onView,
     onAdd,
     onRescan,
+    showHidden,
+    onShowHidden,
     searching,
     onSearch,
     tagsOpen,
@@ -26,6 +28,9 @@
     onView: (v: View) => void;
     onAdd: () => void;
     onRescan: () => void;
+    /** Hidden items are listed (dimmed) instead of left out. */
+    showHidden: boolean;
+    onShowHidden: () => void;
     searching: boolean;
     onSearch: () => void;
     tagsOpen: boolean;
@@ -77,6 +82,21 @@
           <rect x="2.5" y="2" width="11" height="12" rx="1" /><path d="M5 5.5h6M5 8h6M5 10.5h6" />
         </svg>
       {/if}
+    </button>
+    <!-- an eye while hidden items are shown, a struck-through eye while they are left out -->
+    <button
+      type="button"
+      class="btn icon"
+      class:on={showHidden}
+      aria-label={showHidden ? "Hide hidden items" : "Show hidden items"}
+      aria-pressed={showHidden}
+      title={showHidden ? "Hide hidden items" : "Show hidden items"}
+      onclick={onShowHidden}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" />
+        {#if !showHidden}<path d="M2.5 13.5 13.5 2.5" />{/if}
+      </svg>
     </button>
     <button type="button" class="btn icon" class:on={searching} aria-label="Search" aria-pressed={searching} title="Search in this folder" onclick={onSearch}>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M10.5 10.5 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>

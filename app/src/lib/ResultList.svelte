@@ -88,6 +88,7 @@
         type="button"
         class="row"
         class:selected={selected.has(hitId(h))}
+        class:dim={h.hide !== null}
         aria-pressed={selected.has(hitId(h))}
         title={h.real.join("\n")}
         onclick={(e) => onSelect(h, mods(e))}
@@ -102,7 +103,7 @@
         <span class="icon"><KindIcon kind={h.kind} fileKind={h.fileKind} /></span>
         <span class="name">{#each runs(h.name, h.marks) as r, i (i)}{#if r.hit}<mark>{r.text}</mark>{:else}{r.text}{/if}{/each}</span>
         <span class="where">{where(h.parent, scope)}</span>
-        <TagDots tags={h.tags} inherited={h.inherited} inline />
+        <TagDots tags={h.tags} inherited={h.inherited} hiding={h.hide} inline />
       </button>
     </li>
   {/each}
@@ -143,6 +144,9 @@
     font-size: 13px;
     text-align: left;
     cursor: default;
+  }
+  .row.dim {
+    opacity: 0.45;
   }
   .row:hover {
     background: var(--tile-hover);

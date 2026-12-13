@@ -1,13 +1,16 @@
 //! Shared app state managed by Tauri.
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use rusqlite::Connection;
+use stl_core::vtree::Counts;
 use stl_core::vtree::filter::Shown;
+use stl_core::vtree::hide::counts_visible;
+use stl_core::vtree::tags::UserTags;
 use stl_index::{config, db};
 
-use crate::browse::{Views, build_views};
+use crate::browse::{Hide, View, Views, build_views};
 use crate::thumbs::ThumbService;
 
 pub struct AppState {
@@ -15,6 +18,10 @@ pub struct AppState {
     pub app_dir: PathBuf,
     /// Both view trees, built on first use and replaced after each index run.
     views: RwLock<Option<Arc<Views>>>,
+    /// The Models and Files counts with hidden items left out, per view, tagged with the views
+    /// they were computed for (a `Weak`, so the address can't be reused) and the hidden keys' fingerprint, so a rebuilt view
+    /// or any change to what is hidden makes them stale on its own.
+    pruned: Mutex<[Option<(Weak<Views>, u64, Arc<Vec<Counts>>)>; 2]>,
     /// Set while an index run is in progress.
     indexing: Arc<AtomicBool>,
     /// Set while an Extract to… runs.
@@ -50,6 +57,7 @@ impl AppState {
             db: Mutex::new(conn),
             app_dir,
             views: RwLock::new(None),
+            pruned: Mutex::new([None, None]),
             indexing: Arc::default(),
             extracting: Arc::default(),
             cancel_index: Arc::default(),
@@ -82,6 +90,26 @@ impl AppState {
     pub fn set_views(&self, v: Views) {
         let mut slot = self.views.write().unwrap_or_else(|e| e.into_inner());
         *slot = Some(Arc::new(v));
+    }
+
+    /// How a command treats hidden items: `show` is the Show hidden toggle. The counts without
+    /// hidden subtrees are computed once per view and set of hidden keys.
+    pub fn hide(&self, views: &Arc<Views>, view: View, user: &UserTags, show: bool) -> Hide {
+        let items = user.hidden_items();
+        if show || items.is_empty() {
+            return Hide { items, show, counts: None };
+        }
+        let (slot, print) = (view as usize, items.fingerprint());
+        let mut cache = self.pruned.lock().unwrap_or_else(|e| e.into_inner());
+        let counts = match &cache[slot] {
+            Some((w, p, c)) if *p == print && w.ptr_eq(&Arc::downgrade(views)) => c.clone(),
+            _ => {
+                let c = Arc::new(counts_visible(&views.get(view).tree, &items));
+                cache[slot] = Some((Arc::downgrade(views), print, c.clone()));
+                c
+            }
+        };
+        Hide { items, show, counts: Some(counts) }
     }
 
     /// Claim the index run, or `None` if one is already running.

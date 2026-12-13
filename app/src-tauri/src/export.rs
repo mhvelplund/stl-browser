@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 use stl_core::vtree::NodeId;
-use stl_core::vtree::export::export_plan;
+use stl_core::vtree::export::export_plan_hiding;
 use stl_index::export::{ExportFile, resolve_plan, unique_dest, write_tree};
 use stl_scan::extract::SourceKind;
 use stl_scan::session::ExtractSession;
@@ -45,19 +45,36 @@ pub fn nodes_for(views: &Views, view: View, targets: &[Target]) -> Result<Vec<No
     Ok(ids)
 }
 
+/// What an export writes.
+pub struct Export {
+    pub files: Vec<ExportFile>,
+    /// Locked archives and files without an entry, left out.
+    pub skipped: u32,
+    /// Files of hidden items below the targets, left out because Show hidden is off.
+    pub hidden: u32,
+}
+
 /// The files and folders to write for `targets`, and how many items were skipped (locked
-/// archives).
+/// archives). Nothing is left out for being hidden.
 pub fn build_export(state: &AppState, view: View, targets: &[Target]) -> Result<(Vec<ExportFile>, u32), String> {
+    let e = build_export_hiding(state, view, targets, true)?;
+    Ok((e.files, e.skipped))
+}
+
+/// `build_export` that, unless `show_hidden`, leaves out the hidden items below the targets and
+/// counts their files. The targets themselves are always written: the user chose them.
+pub fn build_export_hiding(state: &AppState, view: View, targets: &[Target], show_hidden: bool) -> Result<Export, String> {
     // during a run, re-listed sources reuse entry ids while the views still hold the old ones
     if state.is_indexing() {
         return Err(INDEX_BUSY.into());
     }
     let views = state.views()?;
     let ids = nodes_for(&views, view, targets)?;
-    let plan = export_plan(&views.get(view).tree, &ids, &|n| visible(&state.shown, n));
+    let items = if show_hidden { Default::default() } else { crate::commands::user_tags(state)?.hidden_items() };
+    let plan = export_plan_hiding(&views.get(view).tree, &ids, &|n| visible(&state.shown, n), &|n| items.is_hidden(n));
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let files = resolve_plan(&conn, &plan).map_err(|e| e.to_string())?;
-    Ok((files, plan.skipped))
+    Ok(Export { files, skipped: plan.skipped, hidden: plan.hidden })
 }
 
 /// `extract-progress`: before each item; `index` is 1-based.
@@ -79,6 +96,8 @@ pub struct ExtractDone {
     pub dirs: u32,
     /// Locked archives left out.
     pub skipped: u32,
+    /// Files of hidden items left out (Show hidden was off).
+    pub hidden: u32,
     /// `(rel, error)` per file that could not be written.
     pub failed: Vec<(String, String)>,
     /// Where the first item went.
@@ -130,6 +149,7 @@ pub fn extract_worker(
         files: r.files,
         dirs: r.dirs,
         skipped,
+        hidden: 0,
         failed: r.failed,
         dest: first.map(|p| p.display().to_string()).unwrap_or_else(|| dest_dir.display().to_string()),
         seconds: t.elapsed().as_secs_f64(),
@@ -140,9 +160,16 @@ pub fn extract_worker(
 /// Write `targets` (items of `view`) into `dest` in the background. Returns
 /// once the work is queued; one extraction runs at a time.
 #[tauri::command(async)]
-pub fn extract_to(app: AppHandle, state: tauri::State<'_, AppState>, view: View, targets: Vec<Target>, dest: String) -> Result<(), String> {
+pub fn extract_to(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    view: View,
+    targets: Vec<Target>,
+    dest: String,
+    show_hidden: bool,
+) -> Result<(), String> {
     let guard = state.try_begin_extract().ok_or(EXTRACT_BUSY)?;
-    let (files, skipped) = build_export(&state, view, &targets)?;
+    let Export { files, skipped, hidden } = build_export_hiding(&state, view, &targets, show_hidden)?;
     let dest = PathBuf::from(dest);
     if !dest.is_dir() {
         return Err(format!("{} is not a folder", dest.display()));
@@ -151,9 +178,10 @@ pub fn extract_to(app: AppHandle, state: tauri::State<'_, AppState>, view: View,
     std::thread::spawn(move || {
         let _guard = guard;
         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            extract_worker(files, skipped, &dest, &cancel, &mut |p| {
+            let done = extract_worker(files, skipped, &dest, &cancel, &mut |p| {
                 let _ = app.emit("extract-progress", p);
-            })
+            });
+            ExtractDone { hidden, ..done }
         }))
         .unwrap_or_else(|_| ExtractDone { error: Some("internal error".into()), ..Default::default() });
         let _ = app.emit("extract-done", done);
@@ -251,6 +279,8 @@ pub struct DragInfo {
     pub files: usize,
     /// Locked archives and paths too long for Explorer, left out.
     pub skipped: usize,
+    /// Files of hidden items left out (Show hidden was off).
+    pub hidden: usize,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -293,19 +323,26 @@ mod drag {
 /// Start dragging `targets` (items of `view`) out of the window. The drag runs
 /// on the main thread; it is skipped if the mouse button was released in the meantime.
 #[tauri::command(async)]
-pub fn begin_drag(window: tauri::WebviewWindow, state: tauri::State<'_, AppState>, view: View, targets: Vec<Target>) -> Result<DragInfo, String> {
-    let (files, skipped) = build_export(&state, view, &targets)?;
+pub fn begin_drag(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    view: View,
+    targets: Vec<Target>,
+    show_hidden: bool,
+) -> Result<DragInfo, String> {
+    let Export { files, skipped, hidden } = build_export_hiding(&state, view, &targets, show_hidden)?;
     if files.is_empty() {
         return Err("nothing to drag: locked archives can't be extracted".into());
     }
-    start_drag(&window, files, skipped)
+    let info = start_drag(&window, files, skipped)?;
+    Ok(DragInfo { hidden: hidden as usize, ..info })
 }
 
 #[cfg(windows)]
 fn start_drag(window: &tauri::WebviewWindow, files: Vec<ExportFile>, skipped: u32) -> Result<DragInfo, String> {
     let n = files.iter().filter(|f| !f.is_dir).count();
     let prepared = drag::prepare(files)?;
-    let info = DragInfo { files: n, skipped: skipped as usize + prepared.too_long };
+    let info = DragInfo { files: n, skipped: skipped as usize + prepared.too_long, hidden: 0 };
     window
         .run_on_main_thread(move || {
             if let Err(e) = stl_drag::run_drag(prepared) {
@@ -320,7 +357,7 @@ fn start_drag(window: &tauri::WebviewWindow, files: Vec<ExportFile>, skipped: u3
 fn start_drag(window: &tauri::WebviewWindow, files: Vec<ExportFile>, skipped: u32) -> Result<DragInfo, String> {
     let n = files.iter().filter(|f| !f.is_dir).count();
     let prepared = drag::prepare(files)?;
-    let info = DragInfo { files: n, skipped: skipped as usize + prepared.too_long };
+    let info = DragInfo { files: n, skipped: skipped as usize + prepared.too_long, hidden: 0 };
     // a raw pointer isn't Send; the view is only touched on the main thread
     let view = window.ns_view().map_err(|e| e.to_string())? as usize;
     window
@@ -442,6 +479,42 @@ mod tests {
         let views = state.views().unwrap();
         assert!(nodes_for(&views, View::Files, &[tg(&["vol", "coll"], "gone")]).is_err());
         assert!(nodes_for(&views, View::Files, &[tg(&["vol", "nope"], "orc")]).is_err());
+    }
+
+    fn hide_file(state: &AppState, path: &[&str], name: &str) {
+        crate::commands::edit_tags_impl(state, View::Files, vec![tg(path, name)], crate::commands::EditOp::Fill, "hidden".into(), "hidden".into()).unwrap();
+    }
+
+    #[test]
+    fn hidden_items_below_a_target_are_left_out_and_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_file(&state, &["vol", "coll", "orc"], "notes.txt");
+        let target = tgs(&["vol", "coll"], &["orc"]);
+        let e = build_export_hiding(&state, View::Files, &target, false).unwrap();
+        assert_eq!(rels(&e.files), ["orc", "orc/orc.jpg", "orc/orc.stl"]);
+        assert_eq!((e.hidden, e.skipped), (1, 0));
+        // with Show hidden on everything is written
+        let e = build_export_hiding(&state, View::Files, &target, true).unwrap();
+        assert_eq!(rels(&e.files), ["orc", "orc/notes.txt", "orc/orc.jpg", "orc/orc.stl"]);
+        assert_eq!(e.hidden, 0);
+        // a hidden item chosen on its own is written
+        let e = build_export_hiding(&state, View::Files, &tgs(&["vol", "coll", "orc"], &["notes.txt"]), false).unwrap();
+        assert_eq!(rels(&e.files), ["notes.txt"]);
+        assert_eq!(e.hidden, 0);
+    }
+
+    #[test]
+    fn a_hidden_folder_chosen_on_its_own_is_written_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        hide_file(&state, &["vol", "coll"], "orc");
+        let e = build_export_hiding(&state, View::Files, &tgs(&["vol", "coll"], &["orc"]), false).unwrap();
+        assert_eq!(rels(&e.files), ["orc", "orc/notes.txt", "orc/orc.jpg", "orc/orc.stl"]);
+        // but from the folder above, it is a hidden item below the target
+        let e = build_export_hiding(&state, View::Files, &tgs(&["vol"], &["coll"]), false).unwrap();
+        assert_eq!(rels(&e.files), ["coll", "coll/elf", "coll/elf/elf.stl"]);
+        assert_eq!(e.hidden, 3);
     }
 
     #[test]

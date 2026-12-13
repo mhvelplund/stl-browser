@@ -116,6 +116,8 @@ These are written by the resolver and rebuilt on every index, so user data never
 
 ## Tag keys
 
+- **Hidden items use the same keys.** A node is hidden when every one of its tag keys equals a hidden key or lies below
+  one (a prefix cut at `\` or `!`), see [Hidden items](features.md#hidden-items).
 - **User tags and hides are keyed by real path**, not by the `m:`/`f:` node keys: `r:` + the node's real path,
   lowercased, e.g. `r:d:\models\vol.1\robots.zip!legion/`. The same thing therefore has the same key in both views, and
   the key survives adding an outer root.

@@ -47,6 +47,7 @@ fn plan(conn: &Connection) -> ExportPlan {
             dir("kit/empty"),
         ],
         skipped: 0,
+        hidden: 0,
     }
 }
 
@@ -109,7 +110,7 @@ fn write_tree_continues_after_error() {
 fn vanished_entry_is_a_failed_file() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = indexed(tmp.path());
-    let files = resolve_plan(&conn, &ExportPlan { items: vec![file("gone.stl", 9999)], skipped: 0 }).unwrap();
+    let files = resolve_plan(&conn, &ExportPlan { items: vec![file("gone.stl", 9999)], skipped: 0, hidden: 0 }).unwrap();
     assert!(!files[0].is_dir && files[0].loc.is_none());
     let r = write(&tmp.path().join("out"), &files);
     assert_eq!(r.failed.len(), 1);
@@ -169,6 +170,7 @@ fn plan_7z(conn: &Connection) -> ExportPlan {
             file("p/c.stl", id(conn, "c.stl")),
         ],
         skipped: 0,
+        hidden: 0,
     }
 }
 

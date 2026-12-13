@@ -4,7 +4,11 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type View = "models" | "files";
 
-export type TagKind = "user" | "support" | "creator" | "edition";
+/** `hidden` is the flag of hidden items: it is edited like a tag but never listed among an item's tags. */
+export type TagKind = "user" | "support" | "creator" | "edition" | "hidden";
+
+/** How an item relates to hiding: hidden itself (`own`), hidden through a folder above (`inherited`), or not hidden. */
+export type HideState = "own" | "inherited" | null;
 
 /** `byUser`: set (or confirmed) by the user rather than generated. */
 export type Tag = { kind: TagKind; name: string; byUser: boolean };
@@ -26,6 +30,8 @@ export type Item = {
   pics: Thumb[];
   /** The saved (or default) slot in `[composite?, ...pics]`. */
   slot: number;
+  /** Set for hidden items, which are listed only with Show hidden on (or as a `hidden:` search hit). */
+  hide: HideState;
   /** The item's own tags as visible under its ancestors (a user-set value above masks generated ones of its kind). */
   tags: Tag[];
   /** What it inherits from the folders above, minus what it has itself (same kind and name). */
@@ -100,6 +106,8 @@ export type ExtractDone = {
   dirs: number;
   /** Locked archives left out. */
   skipped: number;
+  /** Files of hidden items left out (Show hidden was off). */
+  hidden: number;
   /** `[rel, error]` per file that could not be written. */
   failed: [string, string][];
   /** Where the first item went. */
@@ -108,17 +116,20 @@ export type ExtractDone = {
   cancelled: boolean;
 };
 
-/** What a drag carries; `skipped` counts locked archives and paths too long for Explorer. */
-export type DragInfo = { files: number; skipped: number };
+/** What a drag carries; `skipped` counts locked archives and paths too long for Explorer, `hidden` the
+ * files of hidden items left out because Show hidden is off. */
+export type DragInfo = { files: number; skipped: number; hidden: number };
 
-export const listFolder = (view: View, path: string[]) => invoke<Listing>("list_folder", { view, path });
+/** Hidden items are left out of listings, counts, carousels and searches unless `showHidden`. */
+export const listFolder = (view: View, path: string[], showHidden: boolean) =>
+  invoke<Listing>("list_folder", { view, path, showHidden });
 /** The folder of view `to` matching the folder at `path` of view `from`. */
 export const locate = (from: View, path: string[], to: View) => invoke<string[]>("locate", { from, path, to });
 /** Open a file in its Windows app (extracted to a temp folder first if it is in an archive). */
 export const openFile = (view: View, path: string[], name: string) => invoke<void>("open_file", { view, path, name });
 /** The folders and files below `path` whose names match `query`. */
-export const search = (view: View, path: string[], query: string, mode: SearchMode, caseSensitive: boolean) =>
-  invoke<Found>("search", { view, path, query, mode, caseSensitive });
+export const search = (view: View, path: string[], query: string, mode: SearchMode, caseSensitive: boolean, showHidden: boolean) =>
+  invoke<Found>("search", { view, path, query, mode, caseSensitive, showHidden });
 export const status = () => invoke<Status>("status");
 export const addFolder = (path: string) => invoke<RootInfo>("add_folder", { path });
 /** Rescan the folder at `path` (everything at the library root). */
@@ -133,7 +144,16 @@ export type InheritedTag = { tag: Tag; from: string[] };
 /** A node by its name and the path of the folder that lists it. */
 export type Owner = { name: string; path: string[] };
 /** `owner` is set when the node shares its folder with the node above: tag that one instead. */
-export type NodeTags = { own: Tag[]; inherited: InheritedTag[]; hidden: Tag[]; owner: Owner | null };
+export type NodeTags = {
+  own: Tag[];
+  inherited: InheritedTag[];
+  /** Generated tags the user removed (hidden tags, not hidden items). */
+  hidden: Tag[];
+  owner: Owner | null;
+  /** The Hidden flag of hidden items. `hideFrom` is the folder above that hides it, if there is one. */
+  hide: HideState;
+  hideFrom: string[] | null;
+};
 
 export const nodeTags = (view: View, path: string[], name: string) => invoke<NodeTags>("node_tags", { view, path, name });
 export const addTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
@@ -150,7 +170,7 @@ export const allTags = () => invoke<Tag[]>("all_tags");
 export type Target = { path: string[]; name: string };
 
 /** One target's tags for the multi-item panel; `covered`: not editable, but its owner is a target too. */
-export type TargetTags = { own: Tag[]; hidden: Tag[]; editable: boolean; covered: boolean };
+export type TargetTags = { own: Tag[]; hidden: Tag[]; editable: boolean; covered: boolean; hide: HideState };
 export type EditOp = "add" | "remove" | "fill";
 /** `changed`: targets written; `skipped`: targets that can't be tagged (not counting covered ones). */
 export type EditResult = { changed: number; skipped: number };
@@ -159,8 +179,9 @@ export const nodesTags = (view: View, targets: Target[]) => invoke<TargetTags[]>
 export const editTags = (view: View, targets: Target[], op: EditOp, kind: TagKind, tag: string) =>
   invoke<EditResult>("edit_tags", { view, targets, op, kind, tag });
 
-export const beginDrag = (view: View, targets: Target[]) => invoke<DragInfo>("begin_drag", { view, targets });
-export const extractTo = (view: View, targets: Target[], dest: string) => invoke<void>("extract_to", { view, targets, dest });
+export const beginDrag = (view: View, targets: Target[], showHidden: boolean) => invoke<DragInfo>("begin_drag", { view, targets, showHidden });
+export const extractTo = (view: View, targets: Target[], dest: string, showHidden: boolean) =>
+  invoke<void>("extract_to", { view, targets, dest, showHidden });
 
 export const onIndexProgress = (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>
   listen<IndexProgress>("index-progress", (e) => cb(e.payload));

@@ -129,15 +129,27 @@ when a review defers them.
     migration such a node is off itself but its supported variants below still match `supported:yes`.
   - `supported:no` walks the whole subtree of each candidate once (memoised), which is slow on a first search over a
     very large library.
-- **Tag store:** an unknown kind in a row is dropped silently, `hide` accepts any kind, and a user tag on a vanished
+- **Tag store:** an unknown kind in a row is dropped silently, `hide` accepts any kind but the Hidden flag, and a user tag on a vanished
   path is kept for good.
 - **Generated tags:** the Files-view copy skips Image and Locked nodes when matching by path, and `groups.attrs` JSON
   parsing has no test. Suggestion de-duplication in the tag panel has no test.
 
+## Hidden items
+
+- **Folder hover counts (issue #26) must use the hidden-aware counts** (`Hide::counts`, `AppState::hide`), not
+  `ViewTree::counts`, or a folder's hover would count items that Show hidden leaves out.
+- **Opening a `hidden:` hit that is itself hidden** closes search and lists the deepest visible folder above it while
+  Show hidden is off, because a hidden folder along a path counts as missing.
+- **The prefix rule is textual:** a folder named with a `!` is cut at it like an archive boundary, which can only hide
+  more than intended when a hidden key equals the part before it.
+- **No test drives the UI**: the toolbar toggle, the dimmed look, the dot, the checkbox and the status-bar notes were
+  checked by type check and the pure-module tests only.
+- **Open file** (`open_file`) ignores Show hidden: an explicit target is always opened.
+
 ## Ideas not built yet
 
 - A tag manager: rename, merge or delete a tag everywhere.
-- Filters other than `tag:` and `supported:` terms (such as "has no picture"), and negation (`-tag:x`).
+- Filters other than `tag:`, `supported:` and `hidden:` terms (such as "has no picture"), and negation (`-tag:x`).
 - Catalog id as a tag.
 - Searching file contents or readmes, saved searches, and search history.
 - Showing the original case on Files-view tiles (they show the lowercase name; the case appears only in search).

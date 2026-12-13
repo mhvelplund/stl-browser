@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dotKinds, dotLabel, flagOp, groupByKind, KIND_LABEL, mergeTags, removalAction, supportedState, withoutFlags } from "./tags.ts";
+import { dotKinds, dotLabel, flagOp, groupByKind, hideEntry, hideFrom, hideState, KIND_LABEL, mergeTags, removalAction, supportedState, withoutFlags } from "./tags.ts";
 
 const t = (kind: any, name: string, byUser = false) => ({ kind, name, byUser });
 
@@ -60,7 +60,7 @@ test("removing a user-set tag deletes it, a generated one is hidden", () => {
   assert.equal(removalAction(t("edition", "lychee")), "hide");
 });
 
-const target = (own: any[], editable = true, covered = false) => ({ own, hidden: [], editable, covered });
+const target = (own: any[], editable = true, covered = false, hide: any = null) => ({ own, hidden: [], editable, covered, hide });
 
 test("merge: shared tags are solid, partial ones faded with a count", () => {
   const m = mergeTags([target([t("user", "wip"), t("user", "paint")]), target([t("user", "wip")]), target([t("user", "wip")])]);
@@ -103,4 +103,51 @@ test("a click turns the flag off only when it is on everywhere", () => {
 
 test("the flag kind is left out of pill lists", () => {
   assert.deepEqual(withoutFlags([t("support", "supported"), t("user", "a")]).map((x) => x.name), ["a"]);
+});
+
+test("the hidden dot comes last, solid when own and dotted when inherited", () => {
+  assert.deepEqual(dotKinds([t("user", "a")], [], "own"), [
+    { kind: "user", inherited: false },
+    { kind: "hidden", inherited: false },
+  ]);
+  assert.deepEqual(dotKinds([], [t("creator", "acme")], "inherited"), [
+    { kind: "creator", inherited: true },
+    { kind: "hidden", inherited: true },
+  ]);
+  assert.deepEqual(dotKinds([], [], "own"), [{ kind: "hidden", inherited: false }]);
+  assert.deepEqual(dotKinds([], [], null), []);
+});
+
+test("the dots label says Hidden, and from a folder above when it is inherited", () => {
+  assert.equal(dotLabel([], [], "own"), "Hidden");
+  assert.equal(dotLabel([t("user", "a")], [], "inherited"), "Tag: a, Hidden (from a folder above)");
+  assert.equal(dotLabel([t("user", "a")], [], null), "Tag: a");
+  assert.equal(KIND_LABEL.hidden, "Hidden");
+});
+
+test("the Hidden checkbox is checked only for items hidden themselves", () => {
+  assert.equal(hideState([]), "off");
+  assert.equal(hideState([target([], true, false, "own")]), "on");
+  // hidden through a folder above is not the item's own flag
+  assert.equal(hideState([target([], true, false, "inherited")]), "off");
+  assert.equal(hideState([target([], true, false, "own"), target([], true, false, null)]), "mixed");
+  // targets that can't be edited don't count
+  assert.equal(hideState([target([], true, false, "own"), target([], false, false, null)]), "on");
+  assert.equal(flagOp(hideState([target([], true, false, "own")])), "remove");
+  assert.equal(flagOp(hideState([target([], true, false, "inherited")])), "fill");
+});
+
+test("the folder an item is hidden through is named", () => {
+  assert.equal(hideFrom(["vol", "pack"]), "vol › pack");
+  assert.equal(hideFrom([]), "Library");
+  assert.equal(hideFrom(null), null);
+});
+
+test("the menu offers Unhide only when every selected item is hidden itself", () => {
+  assert.deepEqual(hideEntry([{ hide: "own" }]), { label: "Unhide", op: "remove" });
+  assert.deepEqual(hideEntry([{ hide: "own" }, { hide: "own" }]), { label: "Unhide", op: "remove" });
+  assert.deepEqual(hideEntry([{ hide: "own" }, { hide: null }]), { label: "Hide", op: "fill" });
+  assert.deepEqual(hideEntry([{ hide: "inherited" }]), { label: "Hide", op: "fill" });
+  assert.deepEqual(hideEntry([{ hide: null }]), { label: "Hide", op: "fill" });
+  assert.equal(hideEntry([]), null);
 });

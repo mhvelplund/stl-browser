@@ -196,6 +196,9 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - **Targets:** `begin_drag(view, targets)` and `extract_to(view, targets, dest)` take `Target { path, name }` (`name ==
   ""` = the folder at `path`), so search hits from many folders go together. `nodes_for` drops a target that lies
   inside another target, and clashing top-level names get the plan's postfix.
+- **Hidden items** below the targets are left out unless Show hidden is on (`export_plan_hiding`; see
+  [Hidden items](#hidden-items)). `begin_drag` and `extract_to` take `show_hidden`, and the files left out are counted
+  in `ExportPlan.hidden`, `DragInfo.hidden` and `ExtractDone.hidden`.
 - **Locate up front** (`stl-index::export`): every file's (source kind, source path, chain, size) is looked up when the
   plan is made, and entry ids are never trusted after that. Drags and Extract to… are refused during an index run,
   because a run re-lists sources and reuses entry ids.
@@ -287,15 +290,16 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - **What is matched:** the Files view matches `Node.label` (the disk or archive name with its case), and only there is
   the Aa (case) toggle shown. Marks are kept only when the lowercase label is a prefix of the shown name, so clash
   suffixes are fine. The Models view matches the cleaned lowercase `name` and is always case-insensitive.
-- **Results:** depth-first in tree order, at most 1000 (`SEARCH_LIMIT`, with a "showing first 1000" note). Hidden
-  nodes and everything below them are skipped. Each `Hit` flattens an `Item` (thumbnails, carousel, tags) and adds
+- **Results:** depth-first in tree order, at most 1000 (`SEARCH_LIMIT`, with a "showing first 1000" note). Nodes the
+  ending filter doesn't show, and everything below them, are skipped, and so are [hidden items](#hidden-items) unless
+  Show hidden is on or the query has a `hidden:` term. Each `Hit` flattens an `Item` (thumbnails, carousel, tags) and adds
   `parent` (full segments) and `marks`, so open, drag and extract work with `(parent, name)`.
 - **UI rules:** queries are debounced 120 ms and stale replies are dropped with a sequence counter. `index-done`
   re-runs an open search. Navigating (crumb, Up, Back) or switching views closes search first. Double-clicking a
   folder hit opens it and closes search, and Back returns. Double-clicking a file hit goes to its folder with the file
   selected and scrolled into view, and right-click → Open still opens it. Hits are tiles by default, and a button
   switches to a compact list (remembered).
-- **Tag terms:** see [Tags](#tags).
+- **Tag terms:** see [Tags](#tags). `supported:yes|no` and `hidden:yes|no` are flag terms.
 
 ## Tags
 
@@ -313,6 +317,10 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - **Supported is an on/off flag** (`TagKind::Support` with the one name `supported`, `tags::SUPPORTED`; `tags::Flag`
   names the flag, its search prefix and its kind). Off is the default and is simply "no tag". The user toggles it in
   the tag panel and it is not offered in the tag-kind menu. `tagstore` refuses any other name of the support kind.
+- **Not to be confused with hidden items.** A *hidden tag* is a generated tag the user removed from one item
+  (`hidden_tags`, `UserTags::hidden`, `hide_tag`, the panel's "Removed tags"). A *hidden item* is a file, folder or
+  model the user hid with the Hidden flag; see [Hidden items](#hidden-items). The Hidden flag is a tag kind
+  (`TagKind::Hidden`) only for storage: it never counts as an ordinary tag.
 - **A wrong generated tag can be hidden** per item. Hiding `supported` on a variant folder turns the flag off there
   (`supported:yes` skips the folder), but the files inside keep their own generated flag.
 
@@ -338,7 +346,7 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - **The flag in storage:** on = a `node_tags` row (`support`/`supported`, user-set) or a generated tag; off = no tag, or
   a `hidden_tags` row over a generated one. Migration v8 turned the old values into this: a user-set `unsupported`
   became a hide of `supported`, `lychee` and `chitubox` became a user-set `supported`, and the old names and their
-  hides were dropped.
+  hides were dropped. The Hidden flag of hidden items is stored in the same tables: kind `hidden`, name `hidden`.
 - **Names are normalised:** trimmed, lowercased, whitespace runs collapsed (`tags::normalize`). Empty names are refused.
 - **The tag key** is `r:` + the real path, lowercased, with `/` turned into `\` and a trailing `\` trimmed
   (`tag_key`). Real paths, not `m:`/`f:` keys, so a tag shows in both views and survives adding an outer root. A merged
@@ -405,6 +413,61 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
   call, like `selected_thumb`, so an edit needs no tree rebuild. Editing during an index run is allowed, because keys
   are paths, not entry ids.
 
+## Hidden items
+
+A file, folder, archive, model or padlock item can be **hidden**. Hiding applies to everything below it, and hidden
+items are left out unless the toolbar's **Show hidden** is on. (Not to be confused with *hidden tags*, the generated
+tags the user removed; see [Tags](#kinds).)
+
+- **Storage:** a user-set flag in `node_tags`: tag kind `hidden`, the one name `hidden` (`TagKind::Hidden`,
+  `Flag::Hidden`, `tags::HIDDEN`; `tagstore` refuses any other name, and refuses to "hide a tag" of that kind). It is
+  keyed by tag key (real path), so it holds in both views and survives re-indexing. No schema change.
+- **Not an ordinary tag:** `UserTags::effective` leaves it out, so it never appears among an item's tags, in `tag:`
+  matching, in `all_tags` or in the panel's pills. `UserTags::hidden_items()` gives the set of hidden keys
+  (`vtree/hide.rs`, `HiddenItems`).
+- **Which nodes are hidden** (`HiddenItems::is_hidden`): the node has tag keys and *every* one equals a hidden key or
+  lies below one. "Below" is a prefix cut at `\` or `!`, so `r:c:\lib\pack.zip` covers `r:c:\lib\pack.zip!a\b.stl` and
+  `r:c:\lib\pack.zip\x` but not `r:c:\lib\pack.zip2`. "Every key" matters for a Models node merged from several
+  places: hiding one zip in the Files view hides that zip's files in the Models view, but not a model merged with
+  another zip. Hiding a Files folder hides the Models node that lives in it, and the folders below.
+- **Own or inherited** (`hide_state`): **own** when every key of the node is itself a hidden key (the Hidden checkbox
+  is checked); **inherited** when it is hidden only through a folder above or through its real path. Shadowed nodes
+  share their owner's keys, so they follow the owner, and editing them is refused as for tags.
+- **Toggling** uses `edit_tags` with kind `hidden` and tag `hidden`: on is `fill` (or `add`), off is `remove`. A target
+  that is already own-hidden isn't counted as changed by an on, and an off on one that is only inherited-hidden does
+  nothing (the checkbox shows unchecked with "Hidden via <folder>").
+- **Show hidden off** (the default; passed as `show_hidden` to `list_folder`, `search`, `begin_drag`, `extract_to`; the
+  backend keeps no global state for it). `browse::Hide` carries the hidden set, the toggle and the pruned counts:
+  - listings leave hidden items out, and `Item.children` doesn't count them;
+  - the counts of items and of the listed folder leave out hidden subtrees (`counts_visible`; a hidden node keeps its
+    own counts). They are computed once per view and set of hidden keys and cached in `AppState` (`hide()`), valid
+    while the views and the set's fingerprint are the same, so any flag edit or index run invalidates them by itself;
+  - carousels leave out the pictures of hidden descendants, and a saved picture that is hidden falls back to the
+    default;
+  - walking a path (`Hide::walk`) treats a hidden folder as missing, so turning Show hidden off inside a hidden folder
+    lists the deepest visible folder above it;
+  - a hidden folder's own contents are not left out of the folder (`Hide::skips(parent, child)` is false when the
+    parent is hidden), so a hidden item found by a `hidden:` search shows its real counts and pictures.
+- **Search:** with Show hidden off, hidden nodes are neither hits nor descended into. `hidden:yes` passes hidden nodes
+  (topmost, like `supported:yes`) and `hidden:no` the ones that aren't hidden, here or above; unlike `supported:no`
+  it needs no look below and no printable file. **A `hidden:` term overrides the toggle:** with any `hidden:` term
+  the search walks hidden nodes too, so `hidden:yes` finds hidden items with Show hidden off. The walk gets the flag as
+  a synthetic tag on hidden nodes (`HiddenItems::with_flag`), so it is inherited down like Supported; `Inherited`
+  keeps it out of the tag lists and answers `is_hidden()`.
+- **Show hidden on:** everything is listed. `Item.hide` is `"own"`, `"inherited"` or null; the tile or row is dimmed to
+  45 % and gets the hidden dot (see [ui.md](ui.md)). Hits from a `hidden:` search carry `hide` too.
+- **Drag and Extract to…:** with Show hidden off, hidden items *below* the targets are left out
+  (`export_plan_hiding`), and the files left out are counted (`ExportPlan.hidden`; `DragInfo.hidden` and
+  `ExtractDone.hidden`). The user is told in the status bar, not in a dialog: "N hidden files left out of the drag
+  (Show hidden is off)", or "· N hidden files left out (Show hidden is off)" after an extraction. A target the user
+  chose is always written, even when it is hidden itself (for example a `hidden:yes` hit), and a hidden target is
+  written whole.
+- **Tag panel and menu:** the Hidden checkbox sits below Supported, for one item or a selection. Right-click offers
+  **Hide** or **Unhide** for the selection (Unhide when every selected item is hidden itself). After hiding with Show
+  hidden off the items leave the listing and the selection is pruned.
+- **Commands:** `node_tags` returns `hide` and `hideFrom` (the folder above that hides it, if any); `nodes_tags`
+  returns `hide` per target.
+
 ## Multi-select
 
 - **Gestures** (tile grid, grid results and the result list): click selects one; Ctrl-click toggles; Shift-click
@@ -435,5 +498,5 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
   - `edition` can't be added or filled; it is an error before any write.
 - **The panel** (`mergeTags` in `tags.ts`, over editable targets only) shows tags every item has as solid pills and the
   rest faded with a `k of N` tooltip. Clicking a faded pill fills it, and × removes it everywhere it is. "From folders
-  above" and "Hidden" show only for a single item. Skipped items show the hint "N items share a folder with another item
+  above" and "Removed tags" show only for a single item. Skipped items show the hint "N items share a folder with another item
   and are skipped"; when every item is skipped, editing is disabled.

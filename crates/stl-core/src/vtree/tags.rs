@@ -10,6 +10,8 @@ pub enum TagKind {
     Support,
     Creator,
     Edition,
+    /// The Hidden flag: the user hid the item (see `hide`). Never generated, and not an ordinary tag.
+    Hidden,
 }
 
 impl TagKind {
@@ -19,6 +21,7 @@ impl TagKind {
             TagKind::Support => "support",
             TagKind::Creator => "creator",
             TagKind::Edition => "edition",
+            TagKind::Hidden => "hidden",
         }
     }
 
@@ -28,6 +31,7 @@ impl TagKind {
             "support" => TagKind::Support,
             "creator" => TagKind::Creator,
             "edition" => TagKind::Edition,
+            "hidden" => TagKind::Hidden,
             _ => return None,
         })
     }
@@ -108,18 +112,24 @@ pub fn check_writable(t: &Tree, id: NodeId) -> Result<(), String> {
 /// The name of the one tag of the `support` kind: the Supported flag.
 pub const SUPPORTED: &str = "supported";
 
+/// The name of the one tag of the `hidden` kind: the Hidden flag.
+pub const HIDDEN: &str = "hidden";
+
 /// A yes/no attribute stored as a tag of its own kind, searched with `<key>:yes|no`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Flag {
     Supported,
+    /// The user hid the item. Unlike Supported it never shows as an ordinary tag; see `hide`.
+    Hidden,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 1] = [Flag::Supported];
+    pub const ALL: [Flag; 2] = [Flag::Supported, Flag::Hidden];
 
     pub fn kind(self) -> TagKind {
         match self {
             Flag::Supported => TagKind::Support,
+            Flag::Hidden => TagKind::Hidden,
         }
     }
 
@@ -127,6 +137,7 @@ impl Flag {
     pub fn name(self) -> &'static str {
         match self {
             Flag::Supported => SUPPORTED,
+            Flag::Hidden => HIDDEN,
         }
     }
 
@@ -134,6 +145,7 @@ impl Flag {
     pub fn key(self) -> &'static str {
         match self {
             Flag::Supported => "supported",
+            Flag::Hidden => "hidden",
         }
     }
 
@@ -271,7 +283,14 @@ pub struct UserTags {
 }
 
 impl UserTags {
-    /// The node's own tags: generated ones minus hidden and minus kinds the user overrode,
+    /// The keys the user hid as items (the Hidden flag), not to be confused with `hidden` tags.
+    pub fn hidden_items(&self) -> super::hide::HiddenItems {
+        super::hide::HiddenItems::new(
+            self.set.iter().filter(|(_, tags)| tags.iter().any(|t| t.kind == TagKind::Hidden)).map(|(k, _)| k.clone()),
+        )
+    }
+
+    /// The node's own tags (the Hidden flag is not one): generated ones minus hidden tags and minus kinds the user overrode,
     /// plus the user-set ones, sorted by (kind, name). A shadowed node has its generated tags
     /// only: its folders' user tags and hides belong to its owner.
     pub fn effective(&self, n: &Node) -> Vec<Tag> {
@@ -279,7 +298,8 @@ impl UserTags {
             n.info.tags.clone()
         } else {
             let keys = &n.info.tag_keys;
-            let user: Vec<&Tag> = keys.iter().filter_map(|k| self.set.get(k)).flatten().collect();
+            let user: Vec<&Tag> =
+                keys.iter().filter_map(|k| self.set.get(k)).flatten().filter(|t| t.kind != TagKind::Hidden).collect();
             let hidden = self.hidden_pairs(keys);
             let mut out: Vec<Tag> = n
                 .info
