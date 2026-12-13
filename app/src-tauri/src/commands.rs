@@ -10,7 +10,7 @@ use stl_core::vtree::hide::hide_state;
 use stl_core::vtree::tags::{Tag, TagKind, UserTags, check_writable, normalize};
 use stl_index::{scanstore, tagstore};
 
-use crate::browse::{self, Found, Listing, NodeTags, SearchMode, TagView, Target, View};
+use crate::browse::{self, Duplicates, Found, Listing, NodeTags, SearchMode, TagView, Target, View};
 use crate::indexer::{self, BUSY};
 use crate::state::{AppState, IndexGuard};
 use crate::thumbs::ThumbReady;
@@ -147,6 +147,23 @@ pub fn search(
     show_hidden: bool,
 ) -> Result<Found, String> {
     search_impl(&state, view, path, query, mode, case_sensitive, show_hidden)
+}
+
+pub fn find_duplicates_impl(state: &AppState, path: Vec<String>, show_hidden: bool) -> Result<Duplicates, String> {
+    let views = state.views()?;
+    let dupes = state.dupes(&views)?;
+    let selected = selected_thumbs(state)?;
+    let user = user_tags(state)?;
+    let hide = state.hide(&views, View::Files, &user, show_hidden);
+    Ok(browse::find_duplicates(&views, &dupes, &path, &selected, &user, &state.shown, &hide, browse::SEARCH_LIMIT))
+}
+
+/// The archives below `path` that have a copy with the same content (members' sizes and CRCs,
+/// whatever the names) also below `path`, grouped per content, Files view. Hidden items are left
+/// out unless `show_hidden`.
+#[tauri::command(async)]
+pub fn find_duplicates(state: tauri::State<'_, AppState>, path: Vec<String>, show_hidden: bool) -> Result<Duplicates, String> {
+    find_duplicates_impl(&state, path, show_hidden)
 }
 
 pub fn node_tags_impl(state: &AppState, view: View, path: Vec<String>, name: String) -> Result<NodeTags, String> {

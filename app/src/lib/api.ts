@@ -68,6 +68,12 @@ export type Hit = Item & {
 /** `path` is the scope actually searched (it falls back when a folder vanished). */
 export type Found = { path: string[]; hits: Hit[]; truncated: boolean };
 
+/** Copies of one content: `size` is the total size of the members. */
+export type DupeSet = { size: number; hits: Hit[] };
+
+/** Duplicate archives below `path` (the scope actually used), largest set first; `truncated`: the limit cut sets off. */
+export type Duplicates = { path: string[]; sets: DupeSet[]; truncated: boolean };
+
 export type RootInfo = { id: number; name: string; path: string; missing: boolean };
 
 export type Status = {
@@ -134,6 +140,8 @@ export const revealMenuLabel = () => invoke<string>("reveal_menu_label");
 /** The folders and files below `path` whose names match `query`. */
 export const search = (view: View, path: string[], query: string, mode: SearchMode, caseSensitive: boolean, showHidden: boolean) =>
   invoke<Found>("search", { view, path, query, mode, caseSensitive, showHidden });
+/** The archives below `path` (Files view) that have a copy with the same content, grouped per content. */
+export const findDuplicates = (path: string[], showHidden: boolean) => invoke<Duplicates>("find_duplicates", { path, showHidden });
 export const status = () => invoke<Status>("status");
 export const addFolder = (path: string) => invoke<RootInfo>("add_folder", { path });
 /** Rescan the folder at `path` (everything at the library root). */

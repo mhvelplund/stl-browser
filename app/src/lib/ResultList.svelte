@@ -18,8 +18,11 @@
     onOpen,
     onDragOut,
     onMenu,
+    headers,
   }: {
     hits: Hit[];
+    /** Duplicate results: a header row before the hit at each index. */
+    headers?: Map<number, string>;
     scope: string[];
     /** The selected hits' `hitId`. */
     selected: ReadonlySet<string>;
@@ -40,6 +43,14 @@
 
   /** Rows are equal height; measured from the first one (its top includes the list's padding). */
   function rowHits(r: Rect): string[] {
+    if (headers) {
+      // headers break the equal spacing: measure each row
+      const out: string[] = [];
+      for (const li of el?.querySelectorAll<HTMLElement>("li[data-i]") ?? []) {
+        if (li.offsetTop + li.offsetHeight > r.y0 && li.offsetTop < r.y1) out.push(hitId(hits[Number(li.dataset.i)]));
+      }
+      return out;
+    }
     const first = el?.querySelector<HTMLElement>("li:not(.band)");
     if (!first) return [];
     return listHits(r, hits.length, first.offsetHeight, first.offsetTop).map((i) => hitId(hits[i]));
@@ -82,8 +93,9 @@
   onpointerup={band.up}
   onpointercancel={band.cancel}
 >
-  {#each hits as h (hitId(h))}
-    <li>
+  {#each hits as h, i (hitId(h))}
+    {#if headers?.has(i)}<li class="head" aria-hidden="true">{headers.get(i)}</li>{/if}
+    <li data-i={i}>
       <button
         type="button"
         class="row"
@@ -119,6 +131,12 @@
     pointer-events: none;
     border: 1px solid var(--sel-line);
     background: color-mix(in srgb, var(--sel-line) 18%, transparent);
+  }
+  .head {
+    padding: 14px 10px 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
   }
   .list {
     position: relative;

@@ -63,6 +63,7 @@ pub fn run() {
             commands::list_folder,
             commands::locate,
             commands::search,
+            commands::find_duplicates,
             commands::status,
             commands::rescan,
             commands::cancel_index,

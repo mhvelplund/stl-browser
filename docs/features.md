@@ -325,6 +325,45 @@ the item, with the item selected (`reveal.rs`, command `reveal`).
   switches to a compact list (remembered).
 - **Tag terms:** see [Tags](#tags). `supported:yes|no` and `hidden:yes|no` are flag terms.
 
+## Find duplicates
+
+Finds archives with the same content under different names (the same zip imported twice). It is a toolbar button next
+to Search that behaves like a search: the results replace the grid, as tiles or the compact list, with the same open,
+drag, extract, tag and hide actions.
+
+- **What counts as a duplicate** (`stl_core::vtree::dupes`): two archives whose *direct members* have the same
+  multiset of `(size, CRC32)`. Member paths, archive names and folders don't count, and the CRCs are of the
+  uncompressed data, so a renamed copy, a re-packed copy (other compression) or the same files as zip and rar match.
+  Outer archives and nested archives both take part; a nested archive is one direct member of its parent (with its own
+  size and CRC) and an archive of its own, so an inner archive that was copied somewhere else is found, and two outer
+  archives holding the same inner archive next to different files are not duplicates.
+- **Left out** (too weak or nothing to compare): archives without a member of size > 0 with a CRC (empty archives and
+  archives of zero-byte files); archives where any non-empty member has no CRC (some 7z); locked archives, folders of
+  loose files and sources that failed to list (they have no entries).
+- **Nested sets under duplicate parents are suppressed:** a set whose every copy lies inside a copy of one same other
+  set (just the inner archives of duplicated outer archives) is not shown. This is judged on the copies in scope and
+  visible, so an inner copy elsewhere keeps its set.
+- **Data:** no schema change and no hashing of archives. `stl_index::dupes::load` reads `entries` once and groups them
+  into archives (an archive's members are the entries whose `chain` is its own plus one); `AppState::dupes` keeps the
+  archives and the groups, built on the first use and valid for the views they were built for, so an index run
+  replaces them with the views.
+- **Scope:** like search, the folder open when the button was pressed and everything below it, never the folder itself,
+  with the same fallback to the deepest existing folder (`Duplicates.path`). A set shows when two or more copies are in
+  scope, and only those are listed. The command (`find_duplicates`) always reads the Files view; archives are matched
+  to Files-view nodes by node key (`f:<source path>|<path inside>`), and one archive reached twice through an inner
+  root counts once.
+- **Hidden items:** with Show hidden off, hidden archives and archives under hidden items neither count nor show, so a
+  set needs two visible copies. With Show hidden on all count and hidden copies are dimmed (`Item.hide`).
+- **Results:** one section per set, headed `N copies · <size>` (the total size of the members, the same for every
+  copy), largest first, copies by parent path then name. At most `SEARCH_LIMIT` hits, whole sets only (the first set is
+  always listed), with the note "showing first 1000" when sets were left out. Each hit is the archive's own tile
+  (`Hit`, no marks) with its parent path, so open, reveal, drag, Extract to…, tags and Hide work with `(parent, name)`.
+- **Models view:** not supported. The button is disabled there; switching views closes the results.
+- **UI rules:** the results close on navigation (crumb, Up, Back) and view switches, re-run on `index-done`, after a
+  tag edit and when Show hidden flips. Double-clicking a hit opens the archive as a folder and closes the results
+  (Back returns). It is exclusive with the search bar: opening one closes the other. Esc clears the selection, then
+  closes the results.
+
 ## Tags
 
 ### Kinds

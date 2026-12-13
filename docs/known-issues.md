@@ -151,6 +151,22 @@ when a review defers them.
   checked by type check and the pure-module tests only.
 - **Open file** (`open_file`) ignores Show hidden: an explicit target is always opened.
 
+## Find duplicates
+
+- **Not byte-identical checked.** A duplicate is the same multiset of `(size, CRC32)` of the direct members, so member
+  paths are ignored by design: two archives with the same files in different folders match, and a CRC32 collision
+  (unlikely with the size alongside) would too. The result shows the member count and total size, not a comparison.
+- **Archives that can't be compared are silent:** empty archives, archives of zero-byte files and archives with a
+  non-empty member that has no CRC (some 7z) never show as duplicates, and nothing says they were left out.
+- **A set's size is the total of its members**, not the size of the archive files (which differ for re-packed copies).
+- **Models view isn't supported;** the button is disabled there.
+- **The first run reads every entry** (one query over `entries`, grouped in memory) while holding the DB connection, so
+  other commands wait for it on a very large index. Later runs use the cache until the next index run.
+- **Case-variant folders** that merge into one Files-view node keep the first node key, so an archive that only exists
+  under the other spelling is not matched to its node.
+- **No test drives the UI**: the button, `DupeBar`, `DupeTiles` and the result headers were checked by type check, a
+  production build and the pure-module tests only.
+
 ## Ideas not built yet
 
 - A tag manager: rename, merge or delete a tag everywhere.
