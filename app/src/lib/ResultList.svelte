@@ -102,7 +102,7 @@
         <span class="icon"><KindIcon kind={h.kind} fileKind={h.fileKind} /></span>
         <span class="name">{#each runs(h.name, h.marks) as r, i (i)}{#if r.hit}<mark>{r.text}</mark>{:else}{r.text}{/if}{/each}</span>
         <span class="where">{where(h.parent, scope)}</span>
-        <TagDots tags={h.tags} inline />
+        <TagDots tags={h.tags} inherited={h.inherited} inline />
       </button>
     </li>
   {/each}

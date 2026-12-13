@@ -10,10 +10,20 @@ export const KIND_LABEL: Record<TagKind, string> = {
   edition: "Edition",
 };
 
-/** The distinct kinds among `tags`, in `KIND_ORDER`. */
-export function dotKinds(tags: Tag[]): TagKind[] {
-  const have = new Set(tags.map((t) => t.kind));
-  return KIND_ORDER.filter((k) => have.has(k));
+/** One dot: a kind, `inherited` when the item has no tag of it itself (drawn dotted). */
+export type Dot = { kind: TagKind; inherited: boolean };
+
+/** One dot per kind among `own` and `inherited` tags, in `KIND_ORDER`; solid when `own` has the kind. */
+export function dotKinds(own: Tag[], inherited: Tag[]): Dot[] {
+  const mine = new Set(own.map((t) => t.kind));
+  const above = new Set(inherited.map((t) => t.kind));
+  return KIND_ORDER.filter((k) => mine.has(k) || above.has(k)).map((kind) => ({ kind, inherited: !mine.has(kind) }));
+}
+
+/** The dots' accessible name: every own tag, then the inherited ones marked as such. */
+export function dotLabel(own: Tag[], inherited: Tag[]): string {
+  const part = (t: Tag) => KIND_LABEL[t.kind] + ": " + t.name;
+  return [...own.map(part), ...inherited.map((t) => part(t) + " (from a folder above)")].join(", ");
 }
 
 /** The tags per kind, in `KIND_ORDER` (kinds without tags left out), names sorted. */

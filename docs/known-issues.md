@@ -139,7 +139,6 @@ when a review defers them.
 - A tag manager: rename, merge or delete a tag everywhere.
 - Filters other than `tag:` and `supported:` terms (such as "has no picture"), and negation (`-tag:x`).
 - Catalog id as a tag.
-- Showing inherited tags as dots.
 - Searching file contents or readmes, saved searches, and search history.
 - Showing the original case on Files-view tiles (they show the lowercase name; the case appears only in search).
 - Bulk Open, Rescan or Use as folder thumbnail for a selection.

@@ -80,8 +80,12 @@ pub struct Item {
     pub pics: Vec<Thumb>,
     /// The chosen slot in `[composite?] ++ pics`.
     pub slot: usize,
-    /// The item's own effective tags (inherited ones count in search only).
+    /// The item's own effective tags as visible under its ancestors: generated tags of a kind a
+    /// folder above set by the user are left out.
     pub tags: Vec<TagView>,
+    /// What it inherits from the folders above, minus what it has itself (same kind and name);
+    /// sorted by kind, then name.
+    pub inherited: Vec<TagView>,
 }
 
 /// A tag as the UI sees it.
@@ -432,12 +436,13 @@ fn carousel(t: &Tree, id: NodeId, selected: &HashMap<String, String>) -> (Vec<Th
     (cells, pics, slot)
 }
 
-/// The tile for node `c`, with its carousel.
-fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, String>, user: &UserTags) -> Item {
+/// The tile for node `c`, with its carousel. `inh` is what the folder listing it passes down.
+fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, String>, user: &UserTags, inh: &Inherited) -> Item {
     let t = &vt.tree;
     let n = &t.nodes[c];
     let k = vt.counts[c];
     let (composite, pics, slot) = carousel(t, c, selected);
+    let (own, inherited) = inh.split(&user.effective(n));
     Item {
         name: n.name.clone(),
         kind: kind_name(n.kind),
@@ -453,8 +458,15 @@ fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, Stri
         composite,
         pics,
         slot,
-        tags: tag_views(&user.effective(n)),
+        tags: tag_views(&own),
+        inherited: tag_views(&inherited),
     }
+}
+
+/// What the folder at `path` (from the root, its own tags included) passes down to what it
+/// holds; the building block for dots, hidden state and folder counts of tags from above.
+pub fn inherited_along(t: &Tree, path: &[String], user: &UserTags) -> Inherited {
+    Inherited::along(t, path, &|id| user.effective(&t.nodes[id]))
 }
 
 /// List the deepest folder along `path` that exists. `selected` maps node keys to their saved
@@ -470,11 +482,13 @@ pub fn list(
     let vt = views.get(view);
     let t = &vt.tree;
     let (id, used) = t.walk(path);
+    // what the listed folder passes down: computed once for all its items
+    let inh = inherited_along(t, &path[..used], user);
     let items = t.nodes[id]
         .children
         .iter()
         .filter(|&&c| visible(shown, &t.nodes[c]))
-        .map(|&c| item(vt, c, shown, selected, user))
+        .map(|&c| item(vt, c, shown, selected, user, &inh))
         .collect();
     let (n, k) = (&t.nodes[id], vt.counts[id]);
     Listing {
@@ -565,11 +579,11 @@ pub fn search(
     };
     let m = if text.is_empty() { None } else { Some(Matcher::new(text, mode, case_sensitive)?) };
     let own = |id: NodeId| user.effective(&t.nodes[id]);
-    let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: Inherited::along(t, &path, &own) };
+    let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: inherited_along(t, &path, user) };
     let (found, truncated) = vtree_search(t, id, &path, m.as_ref(), field, &|n| visible(shown, n), &filter, SEARCH_LIMIT);
     let hits = found
         .into_iter()
-        .map(|h| Hit { item: item(vt, h.id, shown, selected, user), parent: h.parent, marks: h.marks })
+        .map(|h| Hit { item: item(vt, h.id, shown, selected, user, &h.inherited), parent: h.parent, marks: h.marks })
         .collect();
     Ok(Found { path, hits, truncated })
 }
@@ -1310,5 +1324,131 @@ mod tests {
         assert!(edit_tags_impl(&state, View::Models, orc_elf(), EditOp::Fill, "edition".into(), "x".into()).is_err());
         let n = nodes_tags_impl(&state, View::Models, orc_elf()).unwrap();
         assert!(n.iter().all(|t| !has(&t.own, "edition", "x")));
+    }
+
+    // ---- inherited dots ----
+
+    use stl_core::vtree::tags::TagKind;
+
+    fn gtag(kind: TagKind, name: &str, by_user: bool) -> Tag {
+        Tag { kind, name: name.into(), by_user }
+    }
+
+    fn tvu(kind: &str, name: &str, by_user: bool) -> TagView {
+        TagView { kind: kind.into(), name: name.into(), by_user }
+    }
+
+    /// `vol/pack/{gob/gob.stl, plain/plain.stl}` in both views. `pack` has the user-set creator
+    /// `zed` and tag `wip`; `gob` has the generated creator `acme` and flag `supported`.
+    fn inherit_fixture() -> (Views, UserTags) {
+        let mut t = Tree::new();
+        let vol = t.add(0, "vol", NodeKind::Volume);
+        let pack = t.add(vol, "Pack", NodeKind::Folder);
+        let gob = t.add(pack, "gob", NodeKind::Model);
+        let gob_stl = t.add(gob, "gob.stl", NodeKind::File);
+        let plain = t.add(pack, "plain", NodeKind::Folder);
+        let plain_stl = t.add(plain, "plain.stl", NodeKind::File);
+        for (id, key) in [(pack, "kp"), (gob, "kg"), (gob_stl, "kf"), (plain, "kl"), (plain_stl, "kq")] {
+            t.nodes[id].info.tag_keys = vec![key.to_string()];
+            t.nodes[id].key = key.to_string();
+        }
+        t.nodes[gob].info.tags = vec![gtag(TagKind::Creator, "acme", false), gtag(TagKind::Support, "supported", false)];
+        let mut user = UserTags::default();
+        user.set.insert("kp".into(), vec![gtag(TagKind::Creator, "zed", true), gtag(TagKind::User, "wip", true)]);
+        let views = Views { models: ViewTree::new(t.clone()), files: ViewTree::new(t), generated: Vec::new() };
+        (views, user)
+    }
+
+    fn list_at(views: &Views, view: View, user: &UserTags, path: &[&str]) -> Listing {
+        list(views, view, &segs(path), &HashMap::new(), user, &Shown::new(["stl"]))
+    }
+
+    fn inherited_of(l: &Listing, name: &str) -> Vec<TagView> {
+        item(l, name).inherited.clone()
+    }
+
+    #[test]
+    fn items_inherit_the_tags_of_the_folders_above() {
+        let (views, user) = inherit_fixture();
+        for view in [View::Models, View::Files] {
+            let l = list_at(&views, view, &user, &["vol", "pack"]);
+            // a user-set creator above masks the model's generated one
+            assert_eq!(item(&l, "gob").tags, [tvu("support", "supported", false)], "{view:?}");
+            assert_eq!(inherited_of(&l, "gob"), [tvu("user", "wip", true), tvu("creator", "zed", true)], "{view:?}");
+            assert!(item(&l, "plain").tags.is_empty());
+            assert_eq!(inherited_of(&l, "plain"), [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+            // the folder's own tags are its own, nothing is inherited at the top
+            let l = list_at(&views, view, &user, &["vol"]);
+            assert_eq!(item(&l, "pack").tags, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+            assert!(inherited_of(&l, "pack").is_empty());
+            assert!(inherited_of(&list_at(&views, view, &user, &[]), "vol").is_empty());
+        }
+    }
+
+    #[test]
+    fn inheritance_reaches_through_several_levels_and_carries_flags() {
+        let (views, user) = inherit_fixture();
+        for view in [View::Models, View::Files] {
+            let l = list_at(&views, view, &user, &["vol", "pack", "gob"]);
+            let stl = item(&l, "gob.stl");
+            assert!(stl.tags.is_empty());
+            // `acme` stays masked all the way down; the flag turns on below the model
+            assert_eq!(
+                stl.inherited,
+                [tvu("user", "wip", true), tvu("support", "supported", false), tvu("creator", "zed", true)],
+                "{view:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_inherited_tag_the_item_has_too_is_shown_once() {
+        let (views, mut user) = inherit_fixture();
+        user.set.insert("kg".into(), vec![gtag(TagKind::User, "wip", true)]);
+        let l = list_at(&views, View::Models, &user, &["vol", "pack"]);
+        let gob = item(&l, "gob");
+        assert_eq!(gob.tags, [tvu("user", "wip", true), tvu("support", "supported", false)]);
+        assert_eq!(gob.inherited, [tvu("creator", "zed", true)]);
+        // a flag set by the user above and generated here is the same tag: own wins
+        user.set.get_mut("kp").unwrap().push(gtag(TagKind::Support, "supported", true));
+        let l = list_at(&views, View::Models, &user, &["vol", "pack"]);
+        assert_eq!(item(&l, "gob").inherited, [tvu("creator", "zed", true)]);
+        assert_eq!(item(&l, "plain").inherited, [tvu("user", "wip", true), tvu("support", "supported", true), tvu("creator", "zed", true)]);
+    }
+
+    #[test]
+    fn hits_inherit_from_all_their_ancestors_not_just_the_scope() {
+        let (views, user) = inherit_fixture();
+        fn q(text: &str) -> Query<'_> {
+            Query { text, mode: SearchMode::Word, case_sensitive: false }
+        }
+        for view in [View::Models, View::Files] {
+            let at = |scope: &[&str], text: &str| {
+                search(&views, view, &segs(scope), &q(text), &HashMap::new(), &user, &Shown::new(["stl"])).unwrap()
+            };
+            let f = at(&[], "gob");
+            assert_eq!(hit_names(&f), ["gob", "gob.stl"]);
+            assert_eq!(f.hits[0].item.inherited, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+            assert_eq!(f.hits[0].item.tags, [tvu("support", "supported", false)]);
+            assert_eq!(f.hits[1].item.inherited.len(), 3, "{view:?}");
+            // a scope inside the pack still sees the pack's tags
+            let f = at(&["vol", "pack", "gob"], "gob.stl");
+            assert_eq!(hit_names(&f), ["gob.stl"]);
+            assert_eq!(f.hits[0].item.inherited, [tvu("user", "wip", true), tvu("support", "supported", false), tvu("creator", "zed", true)]);
+            // tag terms don't change what a hit inherits
+            let f = at(&[], "tag:wip plain");
+            assert_eq!(hit_names(&f), ["plain", "plain.stl"]);
+            assert_eq!(f.hits[1].item.inherited, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+        }
+    }
+
+    #[test]
+    fn inherited_serializes_camel_case() {
+        let (views, user) = inherit_fixture();
+        let l = list_at(&views, View::Models, &user, &["vol", "pack"]);
+        let v = serde_json::to_value(&l).unwrap();
+        assert_eq!(v["items"][1]["inherited"][0], serde_json::json!({ "kind": "user", "name": "wip", "byUser": true }));
+        let f = search(&views, View::Models, &[], &Query { text: "gob", mode: SearchMode::Word, case_sensitive: false }, &HashMap::new(), &user, &Shown::new(["stl"])).unwrap();
+        assert!(serde_json::to_value(&f).unwrap()["hits"][0]["inherited"].is_array());
     }
 }

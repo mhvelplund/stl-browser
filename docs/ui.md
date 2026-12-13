@@ -66,8 +66,13 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   (hex box), archive (box), mesh, image, other file, and a **box with a padlock** for locked archives. Locked tiles are
   tinted and never open.
 - **`TagDots`:** 8 px dots, one per tag kind, in the lower-right of the art (so the row height doesn't change), and at
-  the end of a result row. Hovering shows a popover of `TagPill`s grouped by kind. A user-set pill of a generated kind
-  has a ✎ mark. The yellow dot and pill are labelled "Supported".
+  the end of a result row. Props: `tags` (own, solid dots), `inherited` (from folders above) and `inline`. A kind only a
+  folder above has gets a **dotted dot**: a 1 px dotted ring in the kind's colour round a faint (30 %) fill, still 8 px;
+  an item with a tag of the kind shows the solid dot. Hovering shows a popover of `TagPill`s grouped by kind, then the
+  inherited pills in groups labelled "<Kind> · from above". A user-set pill of a generated kind has a ✎ mark. The
+  yellow dot and pill are labelled "Supported". The accessible label lists own tags, then inherited ones marked
+  "(from a folder above)".
+- **`TagPill` `inherited`:** a dotted outline in the kind's colour with no fill; used in the dots popover only.
 - **`TagPanel` Supported toggle:** a checkbox above the tags, not a pill and not in the tag-kind menu. For one item it
   is checked when the item's own tags have the flag; unchecked with "via `<folder>`" when only a folder above has it
   (toggling still edits the item itself). Over a selection it is checked when all editable items have it,
@@ -98,7 +103,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `spin.ts` | The turntable strip's url for a mesh still, frame count and hover delay |
 | `dragstart.ts` | The 6 px drag threshold |
 | `search.ts` | Highlight runs from char marks (`Array.from`), the relative "where" path, the scope label |
-| `tags.ts` | Kind order and labels, dot kinds, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`) |
+| `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited)`: one `{ kind, inherited }` per kind, solid wins) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`) |
 | `tagcomplete.ts` | `tag:` and `supported:` completion: the term under the caret, matching names or `yes`/`no`, replacement |
 | `selection.ts`, `band.ts`, `bandgesture.ts` | Selection model, rubber-band geometry, the band gesture with auto-scroll |
 

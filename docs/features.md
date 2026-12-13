@@ -352,7 +352,20 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 
 - **Effective tags** of a node = generated − hidden − generated kinds overridden by a user-set value + user-set
   (`UserTags::effective`; the flag has no competing values, so it is on when generated and not hidden, or user-set).
-  Only an item's own effective tags show as dots and pills.
+  An item's own tags show as solid dots and pills.
+- **Inherited dots:** an item also shows the tags it inherits from the folders above it, from the tree root down to its
+  parent, in both views and in search results (a hit inherits from all its ancestors, not only from the search scope).
+  `Item.tags` is the item's own effective tags *as visible under its ancestors*: generated tags of a kind a folder above
+  set by the user are left out (the same override rule as search). `Item.inherited` is what the folders above pass
+  down (`Inherited`, which also drops generated tags masked further down), minus the tags the item already has (same
+  kind and name; own wins, so a flag the item has itself is not repeated). There is one dot per kind: solid when the
+  item has a tag of the kind, dotted when only a folder above does. All kinds inherit: user tags, Supported, creator and
+  edition. The tag panel is unaffected: it reads `node_tags`/`nodes_tags`, whose `own` is unmasked.
+- **Reuse (`stl-core` `vtree/search.rs`, `browse.rs`):** `Inherited` is the ancestors' set. `Inherited::tags()` lists
+  it sorted, `visible_own(own)` masks the item's generated tags, and `split(own)` gives `(visible own, inherited extra)`.
+  `browse::inherited_along(tree, path, user)` computes it for a folder, once per listing and shared by all its items.
+  In search the walk keeps a chain of ancestors whose sets are built lazily and cached, so a hit's `inherited` costs
+  one push per new folder, and tag lookups happen only for folders above hits (or above everything, with tag terms).
 - **Query parsing** (`parse_query`): `tag:word`, `tag:"two words"` and `supported:yes|no` terms are split out, also in
   Regexp mode. The prefixes are case-insensitive and count only at the start of a term (`stag:x` is name text). An
   unterminated quote takes the rest of the string, and a bare `tag:` or a `supported:` with anything but `yes` or `no`
