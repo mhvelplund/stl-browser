@@ -15,6 +15,8 @@ use stl_thumb::{ThumbKind, thumb_kind};
 use stl_index::scanstore::IndexError;
 use stl_index::views::{files_view, models_view};
 
+use crate::state::Dupes;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[repr(usize)]
@@ -665,6 +667,92 @@ pub fn search(
         .map(|h| Hit { item: item(vt, h.id, shown, selected, user, &h.inherited, hide), parent: h.parent, marks: h.marks })
         .collect();
     Ok(Found { path, hits, truncated })
+}
+
+/// Copies of one content: `size` is the total size of the members (the same for every copy).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DupeSet {
+    pub size: u64,
+    /// The copies in scope by path; `marks` are empty.
+    pub hits: Vec<Hit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Duplicates {
+    /// The scope actually searched: a prefix of the request when part of it no longer exists.
+    pub path: Vec<String>,
+    /// Largest first; whole sets only, `SEARCH_LIMIT` hits at most.
+    pub sets: Vec<DupeSet>,
+    pub truncated: bool,
+}
+
+/// The listed archives below `id` that the duplicate groups know, depth-first in tree order,
+/// each once (an inner root shows the same archive twice): archive index, node, parent path.
+fn archives_below(t: &Tree, id: NodeId, path: &mut Vec<String>, d: &Dupes, keep: &dyn Fn(&Node) -> bool, out: &mut Vec<(usize, NodeId, Vec<String>)>) {
+    for &c in &t.nodes[id].children {
+        let n = &t.nodes[c];
+        if is_file_kind(n.kind) || !keep(n) {
+            continue;
+        }
+        if n.kind == NodeKind::Archive {
+            if let Some(&a) = d.by_key.get(&n.key) {
+                if !out.iter().any(|o| o.0 == a) {
+                    out.push((a, c, path.clone()));
+                }
+            }
+        }
+        path.push(n.name.clone());
+        archives_below(t, c, path, d, keep, out);
+        path.pop();
+    }
+}
+
+/// The archives below `path` (never the folder itself) that have a copy with the same content,
+/// also below `path`, grouped per content (Files view). Hidden items don't count unless Show
+/// hidden is on, where they are listed dimmed. Whole sets only, `limit` hits at most (the first
+/// set is always listed).
+pub fn find_duplicates(
+    views: &Views,
+    d: &Dupes,
+    path: &[String],
+    selected: &HashMap<String, String>,
+    user: &UserTags,
+    shown: &Shown,
+    hide: &Hide,
+    limit: usize,
+) -> Duplicates {
+    let vt = views.get(View::Files);
+    let t = &vt.tree;
+    let (id, used) = hide.walk(t, path);
+    let path = path[..used].to_vec();
+    let keep = |n: &Node| visible(shown, n) && !(hide.prunes() && hide.items.is_hidden(n));
+    let mut found = Vec::new();
+    archives_below(t, id, &mut path.clone(), d, &keep, &mut found);
+    let present: HashMap<usize, (NodeId, Vec<String>)> = found.into_iter().map(|(a, n, p)| (a, (n, p))).collect();
+    let mut inherited: HashMap<Vec<String>, Inherited> = HashMap::new();
+    let mut sets = Vec::new();
+    let mut count = 0;
+    let mut truncated = false;
+    for set in stl_core::vtree::dupes::visible(&d.archives, &d.sets, &|a| present.contains_key(&a)) {
+        if count > 0 && count + set.copies.len() > limit {
+            truncated = true;
+            break;
+        }
+        let mut copies: Vec<&(NodeId, Vec<String>)> = set.copies.iter().map(|a| &present[a]).collect();
+        copies.sort_by_cached_key(|(n, p)| (p.join("/").to_lowercase(), t.nodes[*n].name.clone()));
+        let hits: Vec<Hit> = copies
+            .into_iter()
+            .map(|(n, parent)| {
+                let inh = inherited.entry(parent.clone()).or_insert_with(|| inherited_along(t, parent, user, &hide.items));
+                Hit { item: item(vt, *n, shown, selected, user, inh, hide), parent: parent.clone(), marks: Vec::new() }
+            })
+            .collect();
+        count += hits.len();
+        sets.push(DupeSet { size: set.size, hits });
+    }
+    Duplicates { path, sets, truncated }
 }
 
 /// The disk part of a hover path: up to and including the first archive (`…\Pack.rar!a/b.stl`
@@ -1724,5 +1812,170 @@ mod tests {
         assert_eq!(v["items"][1]["inherited"][0], serde_json::json!({ "kind": "user", "name": "wip", "byUser": true }));
         let f = search(&views, View::Models, &[], &Query { text: "gob", mode: SearchMode::Word, case_sensitive: false }, &HashMap::new(), &user, &Shown::new(["stl"]), &Hide::none()).unwrap();
         assert!(serde_json::to_value(&f).unwrap()["hits"][0]["inherited"].is_array());
+    }
+
+    // ---- find duplicates ----
+
+    use crate::testutil::{library_of, zip as zip_of};
+
+    fn dupes_at(state: &AppState, path: &[&str], show: bool) -> Duplicates {
+        crate::commands::find_duplicates_impl(state, segs(path), show).unwrap()
+    }
+
+    /// `(parent path, name)` of every hit, set by set.
+    fn dupe_names(d: &Duplicates) -> Vec<Vec<String>> {
+        d.sets.iter().map(|s| s.hits.iter().map(|h| format!("{}/{}", h.parent.join("/"), h.item.name)).collect()).collect()
+    }
+
+    /// Three renamed copies of one kit and a different one, in four folders.
+    fn kits() -> Vec<(&'static str, Vec<u8>)> {
+        vec![
+            ("A/Kit.zip", zip_of(&[("a.stl", b"aaa"), ("b.stl", b"bbbb")])),
+            ("B/Other name.zip", zip_of(&[("sub/x.stl", b"bbbb"), ("y.stl", b"aaa")])),
+            ("C/Third.zip", zip_of(&[("p.stl", b"aaa"), ("q.stl", b"bbbb")])),
+            ("D/Different.zip", zip_of(&[("a.stl", b"aaa"), ("b.stl", b"zzzz")])),
+        ]
+    }
+
+    fn kit_state(dir: &std::path::Path) -> AppState {
+        let files = kits();
+        library_of(dir, &files.iter().map(|(n, b)| (*n, b.as_slice())).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn duplicates_group_renamed_copies_by_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = kit_state(dir.path());
+        let d = dupes_at(&state, &[], false);
+        assert_eq!(d.path, Vec::<String>::new());
+        assert!(!d.truncated);
+        assert_eq!(dupe_names(&d), [["vol/a/kit", "vol/b/other name", "vol/c/third"]]);
+        assert_eq!(d.sets[0].size, 7);
+        let h = &d.sets[0].hits[0];
+        assert_eq!((h.item.kind, h.item.badge.as_deref(), h.item.openable), ("archive", Some("zip"), true));
+        assert!(h.marks.is_empty());
+        // a hit works with (parent, name), like a search hit
+        let l = list_folder_impl(&state, View::Files, h.parent.clone()).unwrap();
+        assert!(l.items.iter().any(|i| i.name == h.item.name));
+    }
+
+    #[test]
+    fn duplicates_scope_is_the_open_folder_and_below() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = kit_state(dir.path());
+        // one copy in scope is no duplicate, and the folder itself is never a copy
+        assert!(dupes_at(&state, &["vol", "a"], false).sets.is_empty());
+        assert!(dupes_at(&state, &["vol", "a", "kit"], false).sets.is_empty());
+        // a vanished scope falls back to its deepest folder
+        let d = dupes_at(&state, &["vol", "gone"], false);
+        assert_eq!(d.path, ["vol"]);
+        assert_eq!(d.sets.len(), 1);
+    }
+
+    #[test]
+    fn duplicates_scope_lists_only_the_copies_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = vec![
+            ("A/Kit.zip", zip_of(&[("a.stl", b"aaa")])),
+            ("A/More/Kit again.zip", zip_of(&[("m.stl", b"aaa")])),
+            ("B/Kit.zip", zip_of(&[("a.stl", b"aaa")])),
+        ];
+        let state = library_of(dir.path(), &files.iter().map(|(n, b)| (*n, b.as_slice())).collect::<Vec<_>>());
+        assert_eq!(dupe_names(&dupes_at(&state, &[], false)), [["vol/a/kit", "vol/a/more/kit again", "vol/b/kit"]]);
+        assert_eq!(dupe_names(&dupes_at(&state, &["vol", "a"], false)), [["vol/a/kit", "vol/a/more/kit again"]]);
+    }
+
+    #[test]
+    fn hidden_archives_dont_count_unless_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = kit_state(dir.path());
+        hide_in(&state, View::Files, &["vol", "b"], "other name", EditOp::Fill);
+        assert_eq!(dupe_names(&dupes_at(&state, &[], false)), [["vol/a/kit", "vol/c/third"]]);
+        let d = dupes_at(&state, &[], true);
+        assert_eq!(dupe_names(&d), [["vol/a/kit", "vol/b/other name", "vol/c/third"]]);
+        assert_eq!(d.sets[0].hits.iter().map(|h| h.item.hide).collect::<Vec<_>>(), [None, Some("own"), None]);
+        // two hidden leave one: no set
+        hide_in(&state, View::Files, &["vol", "c"], "third", EditOp::Fill);
+        assert!(dupes_at(&state, &[], false).sets.is_empty());
+        assert_eq!(dupes_at(&state, &[], true).sets[0].hits.len(), 3);
+    }
+
+    #[test]
+    fn archives_under_a_hidden_folder_dont_count_and_show_dimmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = kit_state(dir.path());
+        hide_in(&state, View::Files, &["vol"], "b", EditOp::Fill);
+        assert_eq!(dupe_names(&dupes_at(&state, &[], false)), [["vol/a/kit", "vol/c/third"]]);
+        let d = dupes_at(&state, &[], true);
+        assert_eq!(d.sets[0].hits.iter().map(|h| h.item.hide).collect::<Vec<_>>(), [None, Some("inherited"), None]);
+    }
+
+    #[test]
+    fn inner_archives_of_duplicated_archives_are_not_listed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = zip_of(&[("m.stl", b"mesh")]);
+        let outer = zip_of(&[("inner.zip", &inner), ("readme.txt", b"hi")]);
+        let files = vec![("A/Pack.zip", outer.clone()), ("B/Pack copy.zip", outer), ("C/Alone.zip", inner)];
+        let state = library_of(dir.path(), &files.iter().map(|(n, b)| (*n, b.as_slice())).collect::<Vec<_>>());
+        // the outer copies are the set; the inner ones are inside them, but the loose inner archive
+        // is a third copy of that content, so its set stays
+        let d = dupes_at(&state, &[], false);
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(dupe_names(&d), [names(&["vol/a/pack", "vol/b/pack copy"]), names(&["vol/a/pack/inner", "vol/b/pack copy/inner", "vol/c/alone"])]);
+    }
+
+    #[test]
+    fn duplicates_stop_at_whole_sets_within_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = vec![
+            ("A/Big 1.zip", zip_of(&[("a.stl", b"aaaaaaaa")])),
+            ("A/Big 2.zip", zip_of(&[("b.stl", b"aaaaaaaa")])),
+            ("B/Big 3.zip", zip_of(&[("c.stl", b"aaaaaaaa")])),
+            ("A/Small 1.zip", zip_of(&[("a.stl", b"aa")])),
+            ("B/Small 2.zip", zip_of(&[("b.stl", b"aa")])),
+        ];
+        let state = library_of(dir.path(), &files.iter().map(|(n, b)| (*n, b.as_slice())).collect::<Vec<_>>());
+        let views = state.views().unwrap();
+        let d = state.dupes(&views).unwrap();
+        let user = crate::commands::user_tags(&state).unwrap();
+        let hide = state.hide(&views, View::Files, &user, false);
+        let run = |limit| find_duplicates(&views, &d, &[], &HashMap::new(), &user, &state.shown, &hide, limit);
+        let all = run(5);
+        assert_eq!((all.sets.len(), all.truncated), (2, false));
+        // the second set doesn't fit whole: left out, and the note says so
+        let cut = run(4);
+        assert_eq!((cut.sets.len(), cut.sets[0].hits.len(), cut.truncated), (1, 3, true));
+        // the first set is listed whole even when it is over the limit
+        let first = run(1);
+        assert_eq!((first.sets.len(), first.sets[0].hits.len(), first.truncated), (1, 3, true));
+    }
+
+    #[test]
+    fn duplicates_serialize_camel_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = kit_state(dir.path());
+        let v = serde_json::to_value(dupes_at(&state, &[], false)).unwrap();
+        assert_eq!(v["path"], serde_json::json!([]));
+        assert_eq!(v["truncated"], false);
+        assert_eq!(v["sets"][0]["size"], 7);
+        assert_eq!(v["sets"][0]["hits"][0]["parent"], serde_json::json!(["vol", "a"]));
+        assert_eq!(v["sets"][0]["hits"][0]["name"], "kit");
+        assert!(v["sets"][0]["hits"][0]["marks"].is_array());
+    }
+
+    #[test]
+    fn the_duplicate_index_follows_the_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = kit_state(dir.path());
+        let views = state.views().unwrap();
+        assert!(Arc::ptr_eq(&state.dupes(&views).unwrap(), &state.dupes(&views).unwrap()));
+        // a new set of views (an index run) gets a fresh index
+        let fresh = {
+            let conn = state.db.lock().unwrap();
+            build_views(&conn).unwrap()
+        };
+        state.set_views(fresh);
+        let views2 = state.views().unwrap();
+        assert!(!Arc::ptr_eq(&state.dupes(&views2).unwrap(), &state.dupes(&views).unwrap()));
     }
 }

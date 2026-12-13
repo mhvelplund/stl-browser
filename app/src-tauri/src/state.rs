@@ -1,10 +1,12 @@
 //! Shared app state managed by Tauri.
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use rusqlite::Connection;
 use stl_core::vtree::Counts;
+use stl_core::vtree::dupes::{Archive, Set, group};
 use stl_core::vtree::filter::Shown;
 use stl_core::vtree::hide::counts_visible;
 use stl_core::vtree::tags::UserTags;
@@ -12,6 +14,14 @@ use stl_index::{config, db};
 
 use crate::browse::{Hide, View, Views, build_views};
 use crate::thumbs::ThumbService;
+
+/// What Find duplicates compares: every listed archive and the groups of identical ones.
+pub struct Dupes {
+    pub archives: Vec<Archive>,
+    pub sets: Vec<Set>,
+    /// An archive by its Files-view node key.
+    pub by_key: HashMap<String, usize>,
+}
 
 pub struct AppState {
     pub db: Mutex<Connection>,
@@ -22,6 +32,9 @@ pub struct AppState {
     /// they were computed for (a `Weak`, so the address can't be reused) and the hidden keys' fingerprint, so a rebuilt view
     /// or any change to what is hidden makes them stale on its own.
     pruned: Mutex<[Option<(Weak<Views>, u64, Arc<Vec<Counts>>)>; 2]>,
+    /// The archives with their members' sizes and CRCs and the contents two or more of them share,
+    /// built on the first Find duplicates and tagged with the views they were built for, like `pruned`.
+    dupes: Mutex<Option<(Weak<Views>, Arc<Dupes>)>>,
     /// Set while an index run is in progress.
     indexing: Arc<AtomicBool>,
     /// Set while an Extract to… runs.
@@ -58,6 +71,7 @@ impl AppState {
             app_dir,
             views: RwLock::new(None),
             pruned: Mutex::new([None, None]),
+            dupes: Mutex::new(None),
             indexing: Arc::default(),
             extracting: Arc::default(),
             cancel_index: Arc::default(),
@@ -110,6 +124,26 @@ impl AppState {
             }
         };
         Hide { items, show, counts: Some(counts) }
+    }
+
+    /// The duplicate groups of the current index, read from the DB the first time after the
+    /// views changed.
+    pub fn dupes(&self, views: &Arc<Views>) -> Result<Arc<Dupes>, String> {
+        let mut cache = self.dupes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((w, d)) = cache.as_ref() {
+            if w.ptr_eq(&Arc::downgrade(views)) {
+                return Ok(d.clone());
+            }
+        }
+        let archives = {
+            let conn = self.db.lock().map_err(|e| e.to_string())?;
+            stl_index::dupes::load(&conn).map_err(|e| e.to_string())?
+        };
+        let sets = group(&archives);
+        let by_key = archives.iter().enumerate().map(|(i, a)| (a.key.clone(), i)).collect();
+        let d = Arc::new(Dupes { archives, sets, by_key });
+        *cache = Some((Arc::downgrade(views), d.clone()));
+        Ok(d)
     }
 
     /// Claim the index run, or `None` if one is already running.
