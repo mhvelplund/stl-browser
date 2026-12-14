@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import * as api from "./api";
-  import type { EditOp, NodeTags, Owner, Tag, TagKind, Target, TargetTags, View } from "./api";
+  import type { EditOp, NodeTags, Owner, Tag, TagKind, Target, TargetTags } from "./api";
   import {
     flagOp,
     groupByKind,
@@ -18,7 +18,6 @@
   import TagPill from "./TagPill.svelte";
 
   let {
-    view,
     path,
     name,
     title,
@@ -27,7 +26,6 @@
     onerror,
     onowner,
   }: {
-    view: View;
     /** The folder holding the target (the folder itself when `name` is empty). */
     path: string[];
     name: string;
@@ -93,14 +91,14 @@
   function toggleHidden() {
     const op = flagOp(hidden);
     return edit("change Hidden", async () => {
-      await api.editTags(view, multi ? targets : [{ path, name }], op, "hidden", "hidden");
+      await api.editTags(multi ? targets : [{ path, name }], op, "hidden", "hidden");
     });
   }
 
   function toggleSupported() {
     const op = flagOp(supported);
     return edit("change Supported", async () => {
-      await api.editTags(view, multi ? targets : [{ path, name }], op, "support", "supported");
+      await api.editTags(multi ? targets : [{ path, name }], op, "support", "supported");
     });
   }
 
@@ -108,7 +106,7 @@
     const my = ++seq;
     if (multi) {
       try {
-        const d = await api.nodesTags(view, targets);
+        const d = await api.nodesTags(targets);
         if (my === seq) many = d;
       } catch (e) {
         if (my === seq) {
@@ -124,7 +122,7 @@
       return;
     }
     try {
-      const d = await api.nodeTags(view, path, name);
+      const d = await api.nodeTags(path, name);
       if (my === seq) data = d;
     } catch (e) {
       if (my === seq) {
@@ -144,7 +142,7 @@
 
   $effect(() => {
     // reload when the target changes
-    void [view, path, name, targetsKey];
+    void [path, name, targetsKey];
     untrack(reload);
   });
 
@@ -168,17 +166,17 @@
 
   function remove(t: Tag) {
     const call = removalAction(t) === "remove" ? api.removeTag : api.hideTag;
-    return edit(`remove ${t.name}`, () => call(view, path, name, t.kind, t.name));
+    return edit(`remove ${t.name}`, () => call(path, name, t.kind, t.name));
   }
 
   function restore(t: Tag) {
-    return edit(`restore ${t.name}`, () => api.unhideTag(view, path, name, t.kind, t.name));
+    return edit(`restore ${t.name}`, () => api.unhideTag(path, name, t.kind, t.name));
   }
 
   /** One edit over every selected item. */
   function bulk(what: string, op: EditOp, k: TagKind, value: string) {
     return edit(what, async () => {
-      await api.editTags(view, targets, op, k, value);
+      await api.editTags(targets, op, k, value);
     });
   }
 
@@ -186,7 +184,7 @@
     e.preventDefault();
     const value = text.trim();
     if (!value) return;
-    const call = multi ? () => bulk(`add ${value}`, "add", kind, value) : () => edit(`add ${value}`, () => api.addTag(view, path, name, kind, value));
+    const call = multi ? () => bulk(`add ${value}`, "add", kind, value) : () => edit(`add ${value}`, () => api.addTag(path, name, kind, value));
     if (await call()) text = "";
   }
 
@@ -267,7 +265,7 @@
       {@render addForm()}
     </section>
   {:else if !taggable}
-    <p class="hint">Select a folder or a model to tag it.</p>
+    <p class="hint">Select a folder or a file to tag it.</p>
   {:else}
     {#if owner}
       {@const o = owner}

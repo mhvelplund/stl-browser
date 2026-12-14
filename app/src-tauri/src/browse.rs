@@ -1,4 +1,4 @@
-//! Folder listings for the UI, served from the cached view trees, with each item's carousel:
+//! Folder listings for the UI, served from the cached Files tree, with each item's carousel:
 //! an optional composite (slot 0) and the pictures nested in it.
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -18,15 +18,7 @@ use stl_index::views::{files_view, models_view};
 
 use crate::state::Dupes;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-#[repr(usize)]
-pub enum View {
-    Models,
-    Files,
-}
-
-/// One view's tree with the counts of every node.
+/// The Files tree with the counts of every node.
 pub struct ViewTree {
     pub tree: Tree,
     pub counts: Vec<Counts>,
@@ -44,7 +36,7 @@ pub struct Hide {
     pub items: HiddenItems,
     /// Show hidden is on: hidden items are listed, dimmed.
     pub show: bool,
-    /// The view's counts with the hidden subtrees left out; set when hidden items are left out.
+    /// The tree's counts with the hidden subtrees left out; set when hidden items are left out.
     pub counts: Option<Arc<Vec<Counts>>>,
 }
 
@@ -84,30 +76,22 @@ impl Hide {
     }
 }
 
+/// What the UI browses: the Files tree, with the generated tags the resolver found.
 pub struct Views {
-    pub models: ViewTree,
     pub files: ViewTree,
-    /// Every generated tag in the Models tree (distinct, sorted).
+    /// Every generated tag in the resolver's model tree (distinct, sorted), for tag completion.
     pub generated: Vec<Tag>,
 }
 
-impl Views {
-    pub fn get(&self, view: View) -> &ViewTree {
-        match view {
-            View::Models => &self.models,
-            View::Files => &self.files,
-        }
-    }
-}
-
+/// Build the Files tree. The resolver's model tree is built only to copy its generated tags
+/// (Supported flag, creator, edition) onto the Files nodes, then dropped.
 pub fn build_views(conn: &Connection) -> Result<Views, IndexError> {
-    let mut models = models_view(conn)?;
+    let models = models_view(conn)?;
     let mut files = files_view(conn)?;
     copy_tags(&models, &mut files);
-    link_tags(&mut models);
     link_tags(&mut files);
     let generated = generated_tags(&models);
-    Ok(Views { models: ViewTree::new(models), files: ViewTree::new(files), generated })
+    Ok(Views { files: ViewTree::new(files), generated })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -122,7 +106,6 @@ pub struct Item {
     pub openable: bool,
     /// Visible children.
     pub children: u32,
-    pub models: u32,
     pub files: u32,
     pub images: u32,
     /// The composite's cells (2–4); empty when the item has no composite slot.
@@ -208,8 +191,8 @@ pub struct Located {
     pub ancestors: Vec<(NodeId, Vec<String>)>,
 }
 
-pub fn locate_node(views: &Views, view: View, path: &[String], name: &str) -> Result<Located, String> {
-    let t = &views.get(view).tree;
+pub fn locate_node(views: &Views, path: &[String], name: &str) -> Result<Located, String> {
+    let t = &views.files.tree;
     let gone = || format!("{} no longer exists", if name.is_empty() { path.last().map_or("the library", String::as_str) } else { name });
     let mut chain = vec![(0, Vec::new())];
     for (i, part) in path.iter().enumerate() {
@@ -235,9 +218,9 @@ pub fn locate_node(views: &Views, view: View, path: &[String], name: &str) -> Re
 }
 
 /// A node's own, inherited and hidden tags.
-pub fn node_tags(views: &Views, view: View, path: &[String], name: &str, user: &UserTags) -> Result<NodeTags, String> {
-    let t = &views.get(view).tree;
-    let at = locate_node(views, view, path, name)?;
+pub fn node_tags(views: &Views, path: &[String], name: &str, user: &UserTags) -> Result<NodeTags, String> {
+    let t = &views.files.tree;
+    let at = locate_node(views, path, name)?;
     let items = user.hidden_items();
     let mut inherited = Vec::new();
     let mut hide_from = None;
@@ -315,7 +298,6 @@ const CELLS: usize = 4;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
-    pub view: View,
     /// The segments actually listed: a prefix of the request when part of it no longer exists.
     pub path: Vec<String>,
     /// `""` at the root.
@@ -323,7 +305,6 @@ pub struct Listing {
     /// The listed folder's node key (what a saved thumbnail choice is stored under).
     pub key: String,
     pub real: Vec<String>,
-    pub models: u32,
     pub files: u32,
     pub images: u32,
     pub items: Vec<Item>,
@@ -348,7 +329,7 @@ fn kind_name(kind: NodeKind) -> &'static str {
     }
 }
 
-/// Both views list folders, archives and the files whose ending is shown (`config.yaml`).
+/// Listings show folders, archives and the files whose ending is shown (`config.yaml`).
 pub(crate) fn visible(shown: &Shown, n: &Node) -> bool {
     shown.shows(n)
 }
@@ -411,20 +392,14 @@ fn nested(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide)
     (images, meshes)
 }
 
-/// A node's pictures: a file shows itself; a folder its nested images (the hero first if it
-/// lives elsewhere), then its nested meshes. A saved picture deeper down than those comes first.
+/// A node's pictures: a file shows itself; a folder its nested images, then its nested meshes.
+/// A saved picture deeper down than those comes first.
 fn pics(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -> Vec<Thumb> {
     let n = &t.nodes[id];
     if is_file_kind(n.kind) {
         return leaf_thumb(n).map(|(_, th)| vec![th]).unwrap_or_default();
     }
     let (mut images, meshes) = nested(t, id, selected, hide);
-    if let (Some(entry_id), Some(key)) = (n.info.hero_entry_id, &n.info.hero_key) {
-        if !images.iter().any(|p| p.entry_id == entry_id) {
-            images.insert(0, Thumb { entry_id, key: key.clone() });
-            images.truncate(MAX_IMAGES);
-        }
-    }
     images.extend(meshes);
     if let Some((_, th)) = chosen_pic(t, id, selected, hide) {
         if !images.iter().any(|p| p.entry_id == th.entry_id) {
@@ -434,17 +409,13 @@ fn pics(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -
     images
 }
 
-fn hero_index(n: &Node, pics: &[Thumb]) -> Option<usize> {
-    n.info.hero_entry_id.and_then(|e| pics.iter().position(|p| p.entry_id == e))
-}
-
 /// The one picture a node shows as a cell of its parent's composite: its chosen picture, else
-/// its hero, else its first.
+/// its first.
 fn shown_pic(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hide) -> Option<Thumb> {
     let n = &t.nodes[id];
     let pics = pics(t, id, selected, hide);
     let chosen = selected.get(&n.key).and_then(|k| pics.iter().position(|p| &p.key == k));
-    chosen.or_else(|| hero_index(n, &pics)).or((!pics.is_empty()).then_some(0)).map(|i| pics[i].clone())
+    chosen.or((!pics.is_empty()).then_some(0)).map(|i| pics[i].clone())
 }
 
 /// `(composite cells, pics, slot)` for one item.
@@ -494,11 +465,10 @@ fn carousel(t: &Tree, id: NodeId, selected: &HashMap<String, String>, hide: &Hid
         cells.clear();
     }
     let offset = usize::from(!cells.is_empty());
-    let default = hero_index(n, &pics).map_or(0, |i| i + offset);
     let slot = match selected.get(&n.key).map(String::as_str) {
         Some(COMPOSITE) if offset == 1 => 0,
-        Some(k) => pics.iter().position(|p| p.key == k).map_or(default, |i| i + offset),
-        None => default,
+        Some(k) => pics.iter().position(|p| p.key == k).map_or(0, |i| i + offset),
+        None => 0,
     };
     (cells, pics, slot)
 }
@@ -519,7 +489,6 @@ fn item(vt: &ViewTree, c: NodeId, shown: &Shown, selected: &HashMap<String, Stri
         file_kind: n.info.file_kind.clone(),
         openable: !is_file_kind(n.kind),
         children: n.children.iter().filter(|&&g| visible(shown, &t.nodes[g]) && !hide.skips(n, &t.nodes[g])).count() as u32,
-        models: k.models,
         files: k.files,
         images: k.images,
         composite,
@@ -547,14 +516,13 @@ fn own_tags(t: &Tree, id: NodeId, user: &UserTags, hide: &HiddenItems) -> Vec<Ta
 /// carousel choice (an image key or `composite`).
 pub fn list(
     views: &Views,
-    view: View,
     path: &[String],
     selected: &HashMap<String, String>,
     user: &UserTags,
     shown: &Shown,
     hide: &Hide,
 ) -> Listing {
-    let vt = views.get(view);
+    let vt = &views.files;
     let t = &vt.tree;
     let (id, used) = hide.walk(t, path);
     // what the listed folder passes down: computed once for all its items
@@ -567,12 +535,10 @@ pub fn list(
         .collect();
     let (n, k) = (&t.nodes[id], hide.counts(vt)[id]);
     Listing {
-        view,
         path: path[..used].to_vec(),
         name: n.name.clone(),
         key: n.key.clone(),
         real: n.real.clone(),
-        models: k.models,
         files: k.files,
         images: k.images,
         items,
@@ -601,9 +567,9 @@ pub struct FolderInfoView {
 /// The info of the node `name` listed by the folder at `path` (`name == ""` is that folder). Hidden
 /// items are left out as the listing leaves them out; the tags are what each file has itself plus
 /// everything it inherits, from the folders above the node included.
-pub fn folder_info(views: &Views, view: View, path: &[String], name: &str, user: &UserTags, hide: &Hide) -> Result<FolderInfoView, String> {
-    let t = &views.get(view).tree;
-    let at = locate_node(views, view, path, name)?;
+pub fn folder_info(views: &Views, path: &[String], name: &str, user: &UserTags, hide: &Hide) -> Result<FolderInfoView, String> {
+    let t = &views.files.tree;
+    let at = locate_node(views, path, name)?;
     // what the node inherits: its ancestors from the root down to the folder that lists it
     let above = if name.is_empty() { &path[..path.len().saturating_sub(1)] } else { path };
     let start = inherited_along(t, above, user, &hide.items);
@@ -654,11 +620,10 @@ pub struct Query<'a> {
     pub case_sensitive: bool,
 }
 
-/// The shown folders and files below `path` whose names match the query. The Files view matches
-/// names with their case; the Models view's names are lowercase, so it always ignores case.
+/// The shown folders and files below `path` whose names match the query, with their case on disk
+/// when `case_sensitive`.
 pub fn search(
     views: &Views,
-    view: View,
     path: &[String],
     q: &Query,
     selected: &HashMap<String, String>,
@@ -667,7 +632,7 @@ pub fn search(
     hide: &Hide,
 ) -> Result<Found, String> {
     let (mode, case_sensitive) = (q.mode, q.case_sensitive);
-    let vt = views.get(view);
+    let vt = &views.files;
     let t = &vt.tree;
     // a `hidden:` term overrides Show hidden: such a search walks hidden folders too
     let hide_override = parse_query(q.text).flags.iter().any(|f| f.0 == Flag::Hidden);
@@ -690,16 +655,12 @@ pub fn search(
         SearchMode::Word => Mode::Word,
         SearchMode::Regexp => Mode::Regexp,
     };
-    let (field, case_sensitive) = match view {
-        View::Files => (Field::Label, case_sensitive),
-        View::Models => (Field::Name, false),
-    };
     let m = if text.is_empty() { None } else { Some(Matcher::new(text, mode, case_sensitive)?) };
     let own = |id: NodeId| own_tags(t, id, user, &walk_hide.items);
     let filter = TagFilter { terms: &parsed.tags, flags: &parsed.flags, own: &own, start: inherited_along(t, &path, user, &walk_hide.items) };
     // hidden nodes aren't hits and aren't descended into, unless shown (or a `hidden:` term asks)
     let keep = |n: &Node| visible(shown, n) && !(walk_hide.prunes() && walk_hide.items.is_hidden(n));
-    let (found, truncated) = vtree_search(t, id, &path, m.as_ref(), field, &keep, &filter, SEARCH_LIMIT);
+    let (found, truncated) = vtree_search(t, id, &path, m.as_ref(), Field::Label, &keep, &filter, SEARCH_LIMIT);
     let hits = found
         .into_iter()
         .map(|h| Hit { item: item(vt, h.id, shown, selected, user, &h.inherited, hide), parent: h.parent, marks: h.marks })
@@ -748,7 +709,7 @@ fn archives_below(t: &Tree, id: NodeId, path: &mut Vec<String>, d: &Dupes, keep:
 }
 
 /// The archives below `path` (never the folder itself) that have a copy with the same content,
-/// also below `path`, grouped per content (Files view). Hidden items don't count unless Show
+/// also below `path`, grouped per content. Hidden items don't count unless Show
 /// hidden is on, where they are listed dimmed. Whole sets only, `limit` hits at most (the first
 /// set is always listed).
 pub fn find_duplicates(
@@ -761,7 +722,7 @@ pub fn find_duplicates(
     hide: &Hide,
     limit: usize,
 ) -> Duplicates {
-    let vt = views.get(View::Files);
+    let vt = &views.files;
     let t = &vt.tree;
     let (id, used) = hide.walk(t, path);
     let path = path[..used].to_vec();
@@ -806,14 +767,33 @@ pub fn disk_part(real: &str) -> &str {
     real
 }
 
-/// What a rescan of the folder at `path` must look at: the disk folders and archives behind it
-/// (several for a merged Models folder), none inside another. `None` at the library root
-/// (everything); an error when the folder is gone or has no real place.
-pub fn scope(views: &Views, view: View, path: &[String]) -> Result<Option<Vec<PathBuf>>, String> {
+/// The parts of a real path: the file or archive on disk, then the path inside each archive
+/// below it (`D:\x\a.zip!in.zip!d/f.stl` gives three). A `!` that doesn't follow an archive
+/// name is part of a folder name. Empty parts (a trailing `!`) are dropped.
+pub(crate) fn segments(real: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in real.match_indices('!') {
+        let before = &real[start..i];
+        let name = before.rsplit(['\\', '/']).next().unwrap_or(before);
+        if stl_core::names::kind_of(name) == stl_core::names::Kind::Archive {
+            out.push(before);
+            start = i + 1;
+        }
+    }
+    out.push(&real[start..]);
+    out.retain(|s| !s.trim_matches(['\\', '/']).is_empty());
+    out
+}
+
+/// What a rescan of the folder at `path` must look at: the disk folders and archives behind it,
+/// none inside another. `None` at the library root (everything); an error when the folder is
+/// gone or has no real place.
+pub fn scope(views: &Views, path: &[String]) -> Result<Option<Vec<PathBuf>>, String> {
     if path.is_empty() {
         return Ok(None);
     }
-    let t = &views.get(view).tree;
+    let t = &views.files.tree;
     let (id, used) = t.walk(path);
     if used != path.len() {
         return Err(format!("the folder {} no longer exists", path.join("/")));
@@ -851,65 +831,50 @@ mod tests {
     }
 
     /// A listing with Show hidden off, as the app starts.
-    fn list_folder_impl(state: &AppState, view: View, path: Vec<String>) -> Result<Listing, String> {
-        list_folder_with(state, view, path, false)
+    fn list_folder_impl(state: &AppState, path: Vec<String>) -> Result<Listing, String> {
+        list_folder_with(state, path, false)
     }
 
     #[test]
     fn root_lists_volumes() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Models, vec![]).unwrap();
+        let l = list_folder_impl(&state, vec![]).unwrap();
         assert_eq!(l.path, Vec::<String>::new());
         assert_eq!(l.name, "");
         assert_eq!(l.items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["vol"]);
         assert_eq!(l.items[0].kind, "volume");
         assert!(l.items[0].openable);
-        assert_eq!(l.items[0].models, 2);
+        assert_eq!((l.items[0].files, l.items[0].images), (2, 1));
         assert_eq!(l.items[0].children, 1);
     }
 
     #[test]
-    fn models_view_shows_docs_and_counts() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Models, segs(&["vol", "coll", "orc"])).unwrap();
-        let names: Vec<_> = l.items.iter().map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["images", "docs", "orc.stl"]);
-        assert_eq!((l.models, l.files, l.images), (1, 1, 1));
-        let coll = list_folder_impl(&state, View::Models, segs(&["vol", "coll"])).unwrap();
-        assert_eq!(coll.items[1].kind, "model");
-        assert_eq!((coll.items[1].images, coll.items[1].files), (1, 1));
-    }
-
-    #[test]
-    fn files_view_lists_shown_files_and_real_paths() {
+    fn lists_shown_files_and_real_paths() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = library(dir.path());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll", "orc"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll", "orc"])).unwrap();
         let names: Vec<_> = l.items.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, ["notes.txt", "orc.jpg", "orc.stl"]);
         let stl = item(&l, "orc.stl");
         assert!(std::path::Path::new(&stl.real[0]).ends_with("Coll/Orc/orc.stl"), "{:?}", stl.real);
         assert_eq!(stl.file_kind.as_deref(), Some("model"));
         assert!(!stl.openable);
-        let coll = list_folder_impl(&state, View::Files, segs(&["vol", "coll"])).unwrap();
+        let coll = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         assert_eq!(item(&coll, "orc").children, 3);
         // without `txt` in the config the notes are hidden, and not counted as children
         state.shown = Shown::new(["stl", "jpg"]);
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll", "orc"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll", "orc"])).unwrap();
         assert_eq!(l.items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["orc.jpg", "orc.stl"]);
-        let coll = list_folder_impl(&state, View::Files, segs(&["vol", "coll"])).unwrap();
+        let coll = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         assert_eq!(item(&coll, "orc").children, 2);
-        let l = list_folder_impl(&state, View::Models, segs(&["vol", "coll", "orc"])).unwrap();
-        assert_eq!(item(&l, "docs").children, 0);
     }
 
     #[test]
     fn list_falls_back_to_deepest_existing_folder() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll", "gone", "x"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll", "gone", "x"])).unwrap();
         assert_eq!(l.path, ["vol", "coll"]);
         assert_eq!(l.name, "coll");
     }
@@ -918,7 +883,7 @@ mod tests {
     fn list_on_a_file_lists_its_folder() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll", "elf", "elf.stl"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll", "elf", "elf.stl"])).unwrap();
         assert_eq!(l.path, ["vol", "coll", "elf"]);
     }
 
@@ -926,9 +891,7 @@ mod tests {
     fn empty_db_lists_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::open(dir.path().to_path_buf()).unwrap();
-        for v in [View::Models, View::Files] {
-            assert!(list_folder_impl(&state, v, vec![]).unwrap().items.is_empty());
-        }
+        assert!(list_folder_impl(&state, vec![]).unwrap().items.is_empty());
     }
 
     #[test]
@@ -951,13 +914,13 @@ mod tests {
     }
 
     #[test]
-    fn model_with_image_defaults_to_it() {
+    fn folder_with_image_defaults_to_it() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Models, segs(&["vol", "coll"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         let orc = item(&l, "orc");
         assert!(orc.pics[0].key.ends_with("orc.jpg"), "{:?}", orc.pics);
-        assert!(orc.composite.is_empty()); // one child folder with a picture is not a composite
+        assert!(orc.composite.is_empty()); // no child folders, no composite
         assert_eq!(orc.slot, 0);
         let elf = item(&l, "elf");
         assert_eq!(elf.pics.len(), 1);
@@ -968,7 +931,7 @@ mod tests {
     fn collection_composite_from_children() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Models, segs(&["vol"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol"])).unwrap();
         let coll = item(&l, "coll");
         let cells: Vec<&str> = coll.composite.iter().map(|t| t.key.rsplit('|').next().unwrap()).collect();
         assert_eq!(cells, ["Elf/elf.stl", "Orc/orc.jpg"]);
@@ -980,18 +943,18 @@ mod tests {
     fn stale_selection_falls_back_to_default() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let vol = list_folder_impl(&state, View::Models, segs(&["vol"])).unwrap();
+        let vol = list_folder_impl(&state, segs(&["vol"])).unwrap();
         let coll = item(&vol, "coll").clone();
         select(&state, &coll.key, &coll.pics[0].key);
-        assert_eq!(item(&list_folder_impl(&state, View::Models, segs(&["vol"])).unwrap(), "coll").slot, 1);
+        assert_eq!(item(&list_folder_impl(&state, segs(&["vol"])).unwrap(), "coll").slot, 1);
         select(&state, &coll.key, "composite");
-        assert_eq!(item(&list_folder_impl(&state, View::Models, segs(&["vol"])).unwrap(), "coll").slot, 0);
+        assert_eq!(item(&list_folder_impl(&state, segs(&["vol"])).unwrap(), "coll").slot, 0);
         select(&state, &coll.key, "f:gone|x.jpg");
-        assert_eq!(item(&list_folder_impl(&state, View::Models, segs(&["vol"])).unwrap(), "coll").slot, 0);
-        // a model with no composite ignores "composite"
-        let l = list_folder_impl(&state, View::Models, segs(&["vol", "coll"])).unwrap();
+        assert_eq!(item(&list_folder_impl(&state, segs(&["vol"])).unwrap(), "coll").slot, 0);
+        // a folder with no composite ignores "composite"
+        let l = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         select(&state, &item(&l, "orc").key, "composite");
-        assert_eq!(item(&list_folder_impl(&state, View::Models, segs(&["vol", "coll"])).unwrap(), "orc").slot, 0);
+        assert_eq!(item(&list_folder_impl(&state, segs(&["vol", "coll"])).unwrap(), "orc").slot, 0);
     }
 
     #[test]
@@ -1002,11 +965,11 @@ mod tests {
         let (done, views) = crate::indexer::run_index(&state.db_path(), None, &Default::default(), &mut |_| {});
         assert!(done.ok, "{:?}", done.error);
         state.set_views(views.unwrap());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         let elf = item(&l, "elf").clone();
         assert!(elf.pics[0].key.ends_with("elf.png")); // images before meshes
         let cell = |s: &AppState| {
-            let vol = list_folder_impl(s, View::Files, segs(&["vol"])).unwrap();
+            let vol = list_folder_impl(s, segs(&["vol"])).unwrap();
             item(&vol, "coll").composite.iter().map(|t| t.key.rsplit('|').next().unwrap().to_string()).collect::<Vec<_>>()
         };
         assert_eq!(cell(&state)[0], "Elf/elf.png");
@@ -1016,14 +979,14 @@ mod tests {
     fn meshes_follow_the_images() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         let orc = item(&l, "orc");
         let names: Vec<&str> = orc.pics.iter().map(|t| t.key.rsplit('/').next().unwrap()).collect();
         assert_eq!(names, ["orc.jpg", "orc.stl"]);
         assert_eq!(orc.slot, 0); // the image stays the default
         // the mesh can be chosen
         select(&state, &orc.key, &orc.pics[1].key);
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         assert_eq!(item(&l, "orc").slot, 1);
     }
 
@@ -1031,7 +994,7 @@ mod tests {
     fn a_files_own_picture_choice_comes_back() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let at = |s: &AppState| list_folder_impl(s, View::Files, segs(&["vol", "coll", "orc"])).unwrap();
+        let at = |s: &AppState| list_folder_impl(s, segs(&["vol", "coll", "orc"])).unwrap();
         let file = item(&at(&state), "orc.stl").clone();
         assert_eq!((file.pics.len(), file.slot), (1, 0));
         select(&state, &file.key, &format!("{}#3", file.pics[0].key));
@@ -1047,12 +1010,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let names = |s: &AppState| {
-            let l = list_folder_impl(s, View::Files, segs(&["vol"])).unwrap();
+            let l = list_folder_impl(s, segs(&["vol"])).unwrap();
             item(&l, "coll").pics.iter().map(|t| t.key.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>()
         };
         assert_eq!(names(&state), ["orc.jpg", "elf.stl", "orc.stl"]);
         // Orc's choice is its mesh: Coll sees only that from Orc
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll"])).unwrap();
         let orc = item(&l, "orc").clone();
         select(&state, &orc.key, &orc.pics[1].key);
         assert_eq!(names(&state), ["elf.stl", "orc.stl"]);
@@ -1065,23 +1028,23 @@ mod tests {
     fn a_deep_choice_comes_first() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll", "orc"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll", "orc"])).unwrap();
         let stl = item(&l, "orc.stl").key.clone();
         // chosen for Vol (two levels up) from the right-click menu
-        let vol = list_folder_impl(&state, View::Files, vec![]).unwrap();
+        let vol = list_folder_impl(&state, vec![]).unwrap();
         select(&state, &item(&vol, "vol").key, &stl);
-        let vol = list_folder_impl(&state, View::Files, vec![]).unwrap();
+        let vol = list_folder_impl(&state, vec![]).unwrap();
         let v = item(&vol, "vol");
         let slot = v.slot - usize::from(!v.composite.is_empty());
         assert_eq!(v.pics[slot].key, stl);
-        assert_eq!(l.key, item(&list_folder_impl(&state, View::Files, segs(&["vol", "coll"])).unwrap(), "orc").key);
+        assert_eq!(l.key, item(&list_folder_impl(&state, segs(&["vol", "coll"])).unwrap(), "orc").key);
     }
 
     #[test]
     fn leaf_files_show_themselves() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll", "orc"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll", "orc"])).unwrap();
         let stl = item(&l, "orc.stl");
         assert_eq!(stl.pics, [Thumb { entry_id: stl.pics[0].entry_id, key: stl.key.clone() }]);
         assert!(stl.composite.is_empty());
@@ -1101,31 +1064,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let views = state.views().unwrap();
-        assert_eq!(scope(&views, View::Models, &[]).unwrap(), None);
-        let s = scope(&views, View::Files, &segs(&["vol", "coll", "orc"])).unwrap().unwrap();
+        assert_eq!(scope(&views, &[]).unwrap(), None);
+        let s = scope(&views, &segs(&["vol", "coll", "orc"])).unwrap().unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].ends_with("Vol/Coll/Orc"), "{s:?}");
-        let s = scope(&views, View::Models, &segs(&["vol", "coll"])).unwrap().unwrap();
+        let s = scope(&views, &segs(&["vol", "coll"])).unwrap().unwrap();
+        assert_eq!(s.len(), 1);
         assert!(s.iter().all(|p| !p.to_string_lossy().contains('!')), "{s:?}");
-        assert!(scope(&views, View::Files, &segs(&["vol", "gone"])).is_err());
+        assert!(scope(&views, &segs(&["vol", "gone"])).is_err());
     }
 
     #[test]
     fn serializes_camel_case() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let l = list_folder_impl(&state, View::Files, segs(&["vol", "coll", "orc"])).unwrap();
+        let l = list_folder_impl(&state, segs(&["vol", "coll", "orc"])).unwrap();
         let v = serde_json::to_value(&l).unwrap();
-        assert_eq!(v["view"], "files");
+        assert!(v.get("view").is_none() && v.get("models").is_none());
         assert_eq!(v["items"][2]["name"], "orc.stl");
         assert_eq!(v["items"][2]["fileKind"], "model");
         assert_eq!(v["items"][2]["openable"], false);
         assert!(v["items"][2]["tags"].is_array());
-        let view: View = serde_json::from_str("\"models\"").unwrap();
-        assert_eq!(view, View::Models);
+        assert!(v["items"][2].get("models").is_none());
     }
-    fn find(state: &AppState, view: View, path: &[&str], q: &str, mode: SearchMode, cs: bool) -> Found {
-        crate::commands::search_impl(state, view, segs(path), q.into(), mode, cs, false).unwrap()
+    fn find(state: &AppState, path: &[&str], q: &str, mode: SearchMode, cs: bool) -> Found {
+        crate::commands::search_impl(state, segs(path), q.into(), mode, cs, false).unwrap()
     }
 
     fn hit_names(f: &Found) -> Vec<&str> {
@@ -1136,64 +1099,55 @@ mod tests {
     fn search_scope_excludes_itself() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let f = find(&state, View::Files, &["vol", "coll"], "o", SearchMode::Word, false);
+        let f = find(&state, &["vol", "coll"], "o", SearchMode::Word, false);
         assert_eq!(hit_names(&f), ["orc", "notes.txt", "orc.jpg", "orc.stl"]);
         assert_eq!(f.path, ["vol", "coll"]);
     }
 
-    /// The regression: `.exe$` found exes in Models but not in Files. Both views now list (and
-    /// search) the same endings.
+    /// Search finds the endings the listings show, and only those.
     #[test]
-    fn both_views_search_the_shown_endings() {
+    fn search_finds_the_shown_endings() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = library(dir.path());
         std::fs::write(dir.path().join("lib/Vol/Coll/Orc/setup.exe"), b"x").unwrap();
         let (done, views) = crate::indexer::run_index(&state.db_path(), None, &Default::default(), &mut |_| {});
         assert!(done.ok, "{:?}", done.error);
         state.set_views(views.unwrap());
-        let exes = |s: &AppState, v| find(s, v, &[], r"\.exe$", SearchMode::Regexp, false).hits.len();
-        assert_eq!((exes(&state, View::Models), exes(&state, View::Files)), (0, 0));
-        assert_eq!(find(&state, View::Models, &[], "notes", SearchMode::Word, false).hits.len(), 1);
-        assert_eq!(find(&state, View::Files, &[], "notes", SearchMode::Word, false).hits.len(), 1);
+        let exes = |s: &AppState| find(s, &[], r"\.exe$", SearchMode::Regexp, false).hits.len();
+        assert_eq!(exes(&state), 0);
+        assert_eq!(find(&state, &[], "notes", SearchMode::Word, false).hits.len(), 1);
         state.shown = Shown::new(["exe"]);
-        assert_eq!((exes(&state, View::Models), exes(&state, View::Files)), (1, 1));
-        assert!(find(&state, View::Files, &[], "notes", SearchMode::Word, false).hits.is_empty());
+        assert_eq!(exes(&state), 1);
+        assert!(find(&state, &[], "notes", SearchMode::Word, false).hits.is_empty());
     }
 
     #[test]
     fn hits_carry_their_carousel() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let f = find(&state, View::Models, &[], "orc", SearchMode::Word, false);
+        let f = find(&state, &[], "orc", SearchMode::Word, false);
         let orc = f.hits.iter().find(|h| h.item.name == "orc").unwrap();
-        let listed = list_folder_impl(&state, View::Models, orc.parent.clone()).unwrap();
+        let listed = list_folder_impl(&state, orc.parent.clone()).unwrap();
         let same = item(&listed, "orc");
         assert_eq!((orc.item.pics.clone(), orc.item.slot, orc.item.children), (same.pics.clone(), same.slot, same.children));
     }
 
     #[test]
-    fn models_view_ignores_case_flag() {
+    fn case_sensitive_search_uses_disk_case() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        assert!(hit_names(&find(&state, View::Models, &[], "ORC", SearchMode::Word, true)).contains(&"orc"));
-    }
-
-    #[test]
-    fn files_view_case_sensitive_uses_disk_case() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = library(dir.path());
-        assert_eq!(hit_names(&find(&state, View::Files, &[], "Orc", SearchMode::Word, true)), ["orc"]);
-        assert!(find(&state, View::Files, &[], "ORC", SearchMode::Word, true).hits.is_empty());
+        assert_eq!(hit_names(&find(&state, &[], "Orc", SearchMode::Word, true)), ["orc"]);
+        assert!(find(&state, &[], "ORC", SearchMode::Word, true).hits.is_empty());
     }
 
     #[test]
     fn parent_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let f = find(&state, View::Models, &[], "o", SearchMode::Free, false);
+        let f = find(&state, &[], "o", SearchMode::Free, false);
         assert!(!f.hits.is_empty());
         for h in &f.hits {
-            let l = list_folder_impl(&state, View::Models, h.parent.clone()).unwrap();
+            let l = list_folder_impl(&state, h.parent.clone()).unwrap();
             assert!(l.items.iter().any(|i| i.name == h.item.name), "{} not in {:?}", h.item.name, h.parent);
         }
     }
@@ -1202,7 +1156,7 @@ mod tests {
     fn vanished_scope_falls_back() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let f = find(&state, View::Files, &["vol", "gone"], "orc", SearchMode::Word, false);
+        let f = find(&state, &["vol", "gone"], "orc", SearchMode::Word, false);
         assert_eq!(f.path, ["vol"]);
         assert!(!f.hits.is_empty());
     }
@@ -1211,55 +1165,53 @@ mod tests {
     fn bad_regexp_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        assert!(crate::commands::search_impl(&state, View::Files, vec![], "(".into(), SearchMode::Regexp, false, false).is_err());
+        assert!(crate::commands::search_impl(&state, vec![], "(".into(), SearchMode::Regexp, false, false).is_err());
     }
 
     #[test]
     fn empty_query_finds_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        assert!(find(&state, View::Files, &[], "", SearchMode::Free, false).hits.is_empty());
+        assert!(find(&state, &[], "", SearchMode::Free, false).hits.is_empty());
     }
 
     fn tv(kind: &str, name: &str) -> TagView {
         TagView { kind: kind.into(), name: name.into(), by_user: true }
     }
 
-    fn tags_of(state: &AppState, view: View, path: &[&str], name: &str) -> Vec<TagView> {
-        item(&list_folder_impl(state, view, segs(path)).unwrap(), name).tags.clone()
+    fn tags_of(state: &AppState, path: &[&str], name: &str) -> Vec<TagView> {
+        item(&list_folder_impl(state, segs(path)).unwrap(), name).tags.clone()
     }
 
-    fn tag(state: &AppState, view: View, path: &[&str], name: &str, kind: &str, tag: &str) {
-        crate::commands::add_tag_impl(state, view, segs(path), name.into(), kind.into(), tag.into()).unwrap();
+    fn tag(state: &AppState, path: &[&str], name: &str, kind: &str, tag: &str) {
+        crate::commands::add_tag_impl(state, segs(path), name.into(), kind.into(), tag.into()).unwrap();
     }
 
     #[test]
-    fn tag_shows_in_both_views() {
+    fn tag_shows_on_the_tagged_item() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "Tinmen");
-        assert_eq!(tags_of(&state, View::Models, &["vol", "coll"], "orc"), [tv("user", "tinmen")]);
-        assert_eq!(tags_of(&state, View::Files, &["vol", "coll"], "orc"), [tv("user", "tinmen")]);
-        assert!(tags_of(&state, View::Files, &["vol", "coll"], "elf").is_empty());
+        tag(&state, &["vol", "coll"], "orc", "user", "Tinmen");
+        assert_eq!(tags_of(&state, &["vol", "coll"], "orc"), [tv("user", "tinmen")]);
+        assert!(tags_of(&state, &["vol", "coll"], "elf").is_empty());
     }
 
     #[test]
     fn remove_clears_every_real_path() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "Tinmen");
-        crate::commands::remove_tag_impl(&state, View::Models, segs(&["vol", "coll"]), "orc".into(), "user".into(), "tinmen".into())
+        tag(&state, &["vol", "coll"], "orc", "user", "Tinmen");
+        crate::commands::remove_tag_impl(&state, segs(&["vol", "coll"]), "orc".into(), "user".into(), "tinmen".into())
             .unwrap();
-        assert!(tags_of(&state, View::Models, &["vol", "coll"], "orc").is_empty());
-        assert!(tags_of(&state, View::Files, &["vol", "coll"], "orc").is_empty());
+        assert!(tags_of(&state, &["vol", "coll"], "orc").is_empty());
     }
 
     #[test]
     fn tag_search_topmost_and_inside() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "Tinmen");
-        let run = |q: &str| find(&state, View::Models, &[], q, SearchMode::Word, false);
+        tag(&state, &["vol", "coll"], "orc", "user", "Tinmen");
+        let run = |q: &str| find(&state, &[], q, SearchMode::Word, false);
         assert_eq!(hit_names(&run("tag:tinmen")), ["orc"]);
         assert_eq!(hit_names(&run("tag:tinmen orc.stl")), ["orc.stl"]);
         assert!(run("tag:tinmen elf").hits.is_empty());
@@ -1270,12 +1222,12 @@ mod tests {
     fn node_tags_lists_inherited() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "Tinmen");
-        let n = crate::commands::node_tags_impl(&state, View::Files, segs(&["vol", "coll", "orc"]), "orc.stl".into()).unwrap();
+        tag(&state, &["vol", "coll"], "orc", "user", "Tinmen");
+        let n = crate::commands::node_tags_impl(&state, segs(&["vol", "coll", "orc"]), "orc.stl".into()).unwrap();
         assert!(n.own.is_empty());
         assert_eq!(n.inherited, [InheritedTag { tag: tv("user", "tinmen"), from: segs(&["vol", "coll", "orc"]) }]);
         // the folder itself: its own tag is own, nothing is inherited
-        let n = crate::commands::node_tags_impl(&state, View::Files, segs(&["vol", "coll", "orc"]), String::new()).unwrap();
+        let n = crate::commands::node_tags_impl(&state, segs(&["vol", "coll", "orc"]), String::new()).unwrap();
         assert_eq!(n.own, [tv("user", "tinmen")]);
         assert!(n.inherited.is_empty());
     }
@@ -1284,9 +1236,9 @@ mod tests {
     fn setting_a_creator_replaces_it() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "creator", "acme");
-        tag(&state, View::Models, &["vol", "coll"], "orc", "creator", "zed");
-        assert_eq!(tags_of(&state, View::Models, &["vol", "coll"], "orc"), [tv("creator", "zed")]);
+        tag(&state, &["vol", "coll"], "orc", "creator", "acme");
+        tag(&state, &["vol", "coll"], "orc", "creator", "zed");
+        assert_eq!(tags_of(&state, &["vol", "coll"], "orc"), [tv("creator", "zed")]);
         let all = crate::commands::all_tags_impl(&state).unwrap();
         assert!(all.contains(&tv("creator", "zed")));
         assert!(!all.contains(&tv("creator", "acme")));
@@ -1297,7 +1249,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let add = |path: &[&str], name: &str, kind: &str| {
-            crate::commands::add_tag_impl(&state, View::Models, segs(path), name.into(), kind.into(), "x".into())
+            crate::commands::add_tag_impl(&state, segs(path), name.into(), kind.into(), "x".into())
         };
         assert!(add(&["vol", "coll"], "gone", "user").unwrap_err().contains("no longer exists"));
         assert!(add(&[], "", "user").unwrap_err().contains("can't be tagged"));
@@ -1305,33 +1257,46 @@ mod tests {
         assert!(add(&["vol", "coll"], "orc", "bogus").is_err());
     }
 
+    /// `vol/orc/inner/orc.stl` and `vol/elf`, where `inner` has the same real path as `orc` (it
+    /// shares its folder, so it is tagged through its owner `orc`).
+    fn shadow_state(dir: &std::path::Path) -> AppState {
+        let state = AppState::open(dir.to_path_buf()).unwrap();
+        let mut t = Tree::new();
+        let vol = t.add(0, "vol", NodeKind::Volume);
+        let orc = t.add(vol, "orc", NodeKind::Folder);
+        let inner = t.add(orc, "inner", NodeKind::Folder);
+        let stl = t.add(inner, "orc.stl", NodeKind::File);
+        let elf = t.add(vol, "elf", NodeKind::Folder);
+        for (id, real) in [(vol, "x:/vol"), (orc, "x:/vol/orc"), (inner, "x:/vol/orc"), (stl, "x:/vol/orc/orc.stl"), (elf, "x:/vol/elf")] {
+            t.nodes[id].real = vec![real.to_string()];
+        }
+        link_tags(&mut t);
+        state.set_views(Views { files: ViewTree::new(t), generated: Vec::new() });
+        state
+    }
+
     #[test]
     fn shadowed_folders_name_their_owner() {
         let dir = tempfile::tempdir().unwrap();
-        let state = library(dir.path());
-        // with a second picture `images` gets the model's folder as its own
-        std::fs::write(dir.path().join("lib/Vol/Coll/Orc/orc2.png"), crate::testutil::TINY_PNG).unwrap();
-        let (done, views) = crate::indexer::run_index(&state.db_path(), None, &Default::default(), &mut |_| {});
-        assert!(done.ok, "{:?}", done.error);
-        state.set_views(views.unwrap());
-        let orc = segs(&["vol", "coll", "orc"]);
-        // `images` shares the model's folder: the model's tag shows only on the model
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "Tinmen");
-        assert_eq!(tags_of(&state, View::Models, &["vol", "coll"], "orc"), [tv("user", "tinmen")]);
-        assert!(tags_of(&state, View::Models, &["vol", "coll", "orc"], "images").is_empty());
-        let refused = "images shares its folder with orc; tag orc instead";
-        let add = crate::commands::add_tag_impl(&state, View::Models, orc.clone(), "images".into(), "user".into(), "x".into());
+        let state = shadow_state(dir.path());
+        let orc = segs(&["vol", "orc"]);
+        // `inner` shares the folder of `orc`: the tag shows only on `orc`
+        tag(&state, &["vol"], "orc", "user", "Tinmen");
+        assert_eq!(tags_of(&state, &["vol"], "orc"), [tv("user", "tinmen")]);
+        assert!(tags_of(&state, &["vol", "orc"], "inner").is_empty());
+        let refused = "inner shares its folder with orc; tag orc instead";
+        let add = crate::commands::add_tag_impl(&state, orc.clone(), "inner".into(), "user".into(), "x".into());
         assert_eq!(add.unwrap_err(), refused);
-        let hide = crate::commands::hide_tag_impl(&state, View::Models, orc.clone(), "images".into(), "support".into(), "x".into());
+        let hide = crate::commands::hide_tag_impl(&state, orc.clone(), "inner".into(), "support".into(), "x".into());
         assert_eq!(hide.unwrap_err(), refused);
-        let n = crate::commands::node_tags_impl(&state, View::Models, orc.clone(), "images".into()).unwrap();
-        assert_eq!(n.owner, Some(Owner { name: "orc".into(), path: segs(&["vol", "coll"]) }));
+        let n = crate::commands::node_tags_impl(&state, orc.clone(), "inner".into()).unwrap();
+        assert_eq!(n.owner, Some(Owner { name: "orc".into(), path: segs(&["vol"]) }));
         assert!(n.own.is_empty());
         assert_eq!(n.inherited, [InheritedTag { tag: tv("user", "tinmen"), from: orc.clone() }]);
         let v = serde_json::to_value(&n).unwrap();
-        assert_eq!(v["owner"], serde_json::json!({ "name": "orc", "path": ["vol", "coll"] }));
+        assert_eq!(v["owner"], serde_json::json!({ "name": "orc", "path": ["vol"] }));
         // the owner itself has none
-        let n = crate::commands::node_tags_impl(&state, View::Models, segs(&["vol", "coll"]), "orc".into()).unwrap();
+        let n = crate::commands::node_tags_impl(&state, segs(&["vol"]), "orc".into()).unwrap();
         assert_eq!(n.owner, None);
     }
 
@@ -1339,7 +1304,7 @@ mod tests {
     fn search_serializes_camel_case() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let v = serde_json::to_value(find(&state, View::Files, &[], "orc.stl", SearchMode::Word, false)).unwrap();
+        let v = serde_json::to_value(find(&state, &[], "orc.stl", SearchMode::Word, false)).unwrap();
         assert_eq!(v["hits"][0]["fileKind"], "model");
         assert_eq!(v["hits"][0]["parent"], serde_json::json!(["vol", "coll", "orc"]));
         assert_eq!(v["hits"][0]["marks"], serde_json::json!([[0, 7]]));
@@ -1368,52 +1333,68 @@ mod tests {
         state.set_views(views.unwrap());
     }
 
-    /// Adds the model `gob` with a single `Supported` variant: a generated `support:supported`.
+    /// Adds `gob/supported/gob.stl`: the resolver makes `gob` a model whose one variant is
+    /// supported, and the folder `supported` gets its generated `support:supported`.
     fn with_gob(dir: &std::path::Path, state: &AppState) -> Target {
         let p = dir.join("lib/Vol/Coll/Gob/Supported/gob.stl");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, b"g").unwrap();
         reindex(state);
-        let gob = tgt(&["vol", "coll"], "gob");
-        let n = &nodes_tags_impl(state, View::Models, vec![gob.clone()]).unwrap()[0];
+        let gob = tgt(&["vol", "coll", "gob"], "supported");
+        let n = &nodes_tags_impl(state, vec![gob.clone()]).unwrap()[0];
         assert!(n.own.iter().any(|t| t.kind == "support" && t.name == "supported" && !t.by_user), "{:?}", n.own);
         gob
     }
 
+    #[test]
+    fn generated_tags_show_on_files_nodes() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library(dir.path());
+        with_gob(dir.path(), &state);
+        let generated = vec![tvu("support", "supported", false)];
+        // on the variant's folder and its file, not on the folder above them
+        assert_eq!(item(&list_folder_impl(&state, segs(&["vol", "coll", "gob"])).unwrap(), "supported").tags, generated);
+        let stl = item(&list_folder_impl(&state, segs(&["vol", "coll", "gob", "supported"])).unwrap(), "gob.stl").clone();
+        assert_eq!((stl.tags.clone(), stl.inherited.clone()), (generated.clone(), Vec::new()));
+        assert!(item(&list_folder_impl(&state, segs(&["vol", "coll"])).unwrap(), "gob").tags.is_empty());
+        let n = crate::commands::node_tags_impl(&state, segs(&["vol", "coll", "gob"]), "supported".into()).unwrap();
+        assert_eq!(n.own, generated);
+    }
+
     fn edit(state: &AppState, targets: Vec<Target>, op: EditOp, kind: &str, name: &str) -> EditResult {
-        edit_tags_impl(state, View::Models, targets, op, kind.into(), name.into()).unwrap()
+        edit_tags_impl(state, targets, op, kind.into(), name.into()).unwrap()
     }
 
     // ---- hidden items ----
 
-    fn hide_in(state: &AppState, view: View, path: &[&str], name: &str, op: EditOp) -> EditResult {
-        edit_tags_impl(state, view, vec![tgt(path, name)], op, "hidden".into(), "hidden".into()).unwrap()
+    fn hide_in(state: &AppState, path: &[&str], name: &str, op: EditOp) -> EditResult {
+        edit_tags_impl(state, vec![tgt(path, name)], op, "hidden".into(), "hidden".into()).unwrap()
     }
 
     fn names_of(l: &Listing) -> Vec<&str> {
         l.items.iter().map(|i| i.name.as_str()).collect()
     }
 
-    fn list_show(state: &AppState, view: View, path: &[&str], show: bool) -> Listing {
-        list_folder_with(state, view, segs(path), show).unwrap()
+    fn list_show(state: &AppState, path: &[&str], show: bool) -> Listing {
+        list_folder_with(state, segs(path), show).unwrap()
     }
 
     #[test]
-    fn a_hidden_model_is_left_out_unless_shown() {
+    fn a_hidden_folder_is_left_out_unless_shown() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        assert_eq!(hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill).changed, 1);
-        let l = list_show(&state, View::Models, &["vol", "coll"], false);
+        assert_eq!(hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill).changed, 1);
+        let l = list_show(&state, &["vol", "coll"], false);
         assert_eq!(names_of(&l), ["elf"]);
-        assert_eq!((l.models, l.files), (1, 1));
-        let l = list_show(&state, View::Models, &["vol", "coll"], true);
+        assert_eq!((l.files, l.images), (1, 0));
+        let l = list_show(&state, &["vol", "coll"], true);
         assert_eq!(names_of(&l), ["elf", "orc"]);
         assert_eq!(item(&l, "orc").hide, Some("own"));
         assert_eq!(item(&l, "elf").hide, None);
         // what it holds is hidden through it
-        let l = list_show(&state, View::Models, &["vol", "coll", "orc"], true);
+        let l = list_show(&state, &["vol", "coll", "orc"], true);
         assert!(l.items.iter().all(|i| i.hide == Some("inherited")), "{:?}", l.items.iter().map(|i| (&i.name, i.hide)).collect::<Vec<_>>());
-        assert_eq!((l.models, l.files), (1, 1));
+        assert_eq!((l.files, l.images), (1, 1));
         // the flag isn't a tag
         assert!(l.items.iter().all(|i| i.tags.iter().chain(&i.inherited).all(|t| t.kind != "hidden")));
     }
@@ -1423,40 +1404,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let root = |show| {
-            let l = list_show(&state, View::Models, &[], show);
+            let l = list_show(&state, &[], show);
             let v = item(&l, "vol");
-            (v.models, v.files, v.images)
+            (v.files, v.images)
         };
-        assert_eq!(root(false), (2, 2, 1));
-        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
-        assert_eq!(root(false), (1, 1, 0));
+        assert_eq!(root(false), (2, 1));
+        hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill);
+        assert_eq!(root(false), (1, 0));
         // shown, nothing is left out
-        assert_eq!(root(true), (2, 2, 1));
+        assert_eq!(root(true), (2, 1));
         // un-hiding restores them (the cached counts follow the flag)
-        assert_eq!(hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Remove).changed, 1);
-        assert_eq!(root(false), (2, 2, 1));
-    }
-
-    #[test]
-    fn hiding_a_folder_of_the_files_view_hides_its_models() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = library(dir.path());
-        hide_in(&state, View::Files, &["vol", "coll"], "orc", EditOp::Fill);
-        assert_eq!(names_of(&list_show(&state, View::Files, &["vol", "coll"], false)), ["elf"]);
-        assert_eq!(names_of(&list_show(&state, View::Models, &["vol", "coll"], false)), ["elf"]);
-        let l = list_show(&state, View::Models, &["vol", "coll"], true);
-        // the model lives in that very folder, so it counts as hidden itself
-        assert_eq!(item(&l, "orc").hide, Some("own"));
+        assert_eq!(hide_in(&state, &["vol", "coll"], "orc", EditOp::Remove).changed, 1);
+        assert_eq!(root(false), (2, 1));
     }
 
     #[test]
     fn a_hidden_file_is_left_out_of_its_folder() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        hide_in(&state, View::Files, &["vol", "coll", "orc"], "notes.txt", EditOp::Fill);
-        let l = list_show(&state, View::Files, &["vol", "coll", "orc"], false);
+        hide_in(&state, &["vol", "coll", "orc"], "notes.txt", EditOp::Fill);
+        let l = list_show(&state, &["vol", "coll", "orc"], false);
         assert_eq!(names_of(&l), ["orc.jpg", "orc.stl"]);
-        let coll = list_show(&state, View::Files, &["vol", "coll"], false);
+        let coll = list_show(&state, &["vol", "coll"], false);
         assert_eq!(item(&coll, "orc").children, 2);
     }
 
@@ -1464,28 +1433,28 @@ mod tests {
     fn walking_into_a_hidden_folder_stops_above_it() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        hide_in(&state, View::Files, &["vol", "coll"], "orc", EditOp::Fill);
-        let l = list_show(&state, View::Files, &["vol", "coll", "orc"], false);
+        hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill);
+        let l = list_show(&state, &["vol", "coll", "orc"], false);
         assert_eq!(l.path, ["vol", "coll"]);
-        assert_eq!(list_show(&state, View::Files, &["vol", "coll", "orc"], true).path, ["vol", "coll", "orc"]);
+        assert_eq!(list_show(&state, &["vol", "coll", "orc"], true).path, ["vol", "coll", "orc"]);
     }
 
     #[test]
     fn carousels_skip_pictures_of_hidden_items() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let pics = |show| item(&list_show(&state, View::Models, &["vol"], show), "coll").pics.len();
+        let pics = |show| item(&list_show(&state, &["vol"], show), "coll").pics.len();
         let shown = pics(true);
         assert!(shown >= 1);
-        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
-        // the only picture sits in the hidden model; the other model contributes its mesh
-        let hidden_keys: Vec<_> = item(&list_show(&state, View::Models, &["vol"], false), "coll").pics.iter().map(|p| p.key.clone()).collect();
+        hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill);
+        // the only picture sits in the hidden folder; the other folder contributes its mesh
+        let hidden_keys: Vec<_> = item(&list_show(&state, &["vol"], false), "coll").pics.iter().map(|p| p.key.clone()).collect();
         assert!(hidden_keys.iter().all(|k| !k.ends_with("orc.jpg") && !k.ends_with("orc.stl")), "{hidden_keys:?}");
-        assert!(item(&list_show(&state, View::Models, &["vol"], true), "coll").pics.iter().any(|p| p.key.ends_with("orc.jpg")));
+        assert!(item(&list_show(&state, &["vol"], true), "coll").pics.iter().any(|p| p.key.ends_with("orc.jpg")));
     }
 
-    fn info_of(state: &AppState, view: View, path: &[&str], name: &str, show: bool) -> FolderInfoView {
-        crate::commands::folder_info_impl(state, view, segs(path), name.into(), show).unwrap()
+    fn info_of(state: &AppState, path: &[&str], name: &str, show: bool) -> FolderInfoView {
+        crate::commands::folder_info_impl(state, segs(path), name.into(), show).unwrap()
     }
 
     fn rows_of(i: &FolderInfoView) -> Vec<(&str, &str, u32)> {
@@ -1496,22 +1465,20 @@ mod tests {
     fn folder_info_counts_the_files_the_tile_counts() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        for view in [View::Models, View::Files] {
-            for path in [&[][..], &["vol"], &["vol", "coll"]] {
-                let l = list_show(&state, view, path, false);
-                for it in l.items.iter().filter(|i| i.openable) {
-                    let i = info_of(&state, view, path, &it.name, false);
-                    assert_eq!(i.files, it.files, "{view:?} {path:?} {}", it.name);
-                }
+        for path in [&[][..], &["vol"], &["vol", "coll"]] {
+            let l = list_show(&state, path, false);
+            for it in l.items.iter().filter(|i| i.openable) {
+                let i = info_of(&state, path, &it.name, false);
+                assert_eq!(i.files, it.files, "{path:?} {}", it.name);
             }
         }
         // the sizes come from the index: each fixture mesh is one byte
-        let i = info_of(&state, View::Files, &["vol", "coll"], "orc", false);
+        let i = info_of(&state, &["vol", "coll"], "orc", false);
         assert_eq!((i.files, i.bytes), (1, 1));
-        let i = info_of(&state, View::Models, &["vol"], "coll", false);
+        let i = info_of(&state, &["vol"], "coll", false);
         assert_eq!((i.files, i.bytes), (2, 2));
         // the folder itself
-        let i = info_of(&state, View::Files, &["vol", "coll"], "", false);
+        let i = info_of(&state, &["vol", "coll"], "", false);
         assert_eq!((i.files, i.bytes), (2, 2));
         assert!(i.tags.is_empty());
     }
@@ -1520,22 +1487,20 @@ mod tests {
     fn folder_info_tags_count_own_and_inherited_files() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Files, &["vol", "coll"], "orc", "user", "Tinmen");
-        tag(&state, View::Files, &["vol"], "coll", "creator", "acme");
+        tag(&state, &["vol", "coll"], "orc", "user", "Tinmen");
+        tag(&state, &["vol"], "coll", "creator", "acme");
         // below the tagged folder, and from a folder above the hovered one
-        let orc = info_of(&state, View::Files, &["vol", "coll"], "orc", false);
+        let orc = info_of(&state, &["vol", "coll"], "orc", false);
         assert_eq!(rows_of(&orc), [("user", "tinmen", 1), ("creator", "acme", 1)]);
-        let elf = info_of(&state, View::Files, &["vol", "coll"], "elf", false);
+        let elf = info_of(&state, &["vol", "coll"], "elf", false);
         assert_eq!(rows_of(&elf), [("creator", "acme", 1)]);
-        let coll = info_of(&state, View::Files, &["vol"], "coll", false);
+        let coll = info_of(&state, &["vol"], "coll", false);
         assert_eq!(rows_of(&coll), [("user", "tinmen", 1), ("creator", "acme", 2)]);
-        // the same through the folder itself, and in the Models view
-        assert_eq!(info_of(&state, View::Files, &["vol", "coll", "orc"], "", false), orc);
-        let m = info_of(&state, View::Models, &["vol", "coll"], "orc", false);
-        assert_eq!(rows_of(&m), rows_of(&orc));
+        // the same through the folder itself
+        assert_eq!(info_of(&state, &["vol", "coll", "orc"], "", false), orc);
         // a flag
-        crate::commands::edit_tags_impl(&state, View::Models, vec![tgt(&["vol", "coll"], "elf")], EditOp::Add, "support".into(), "supported".into()).unwrap();
-        let coll = info_of(&state, View::Models, &["vol"], "coll", false);
+        crate::commands::edit_tags_impl(&state, vec![tgt(&["vol", "coll"], "elf")], EditOp::Add, "support".into(), "supported".into()).unwrap();
+        let coll = info_of(&state, &["vol"], "coll", false);
         assert_eq!(rows_of(&coll), [("user", "tinmen", 1), ("support", "supported", 1), ("creator", "acme", 2)]);
     }
 
@@ -1543,22 +1508,22 @@ mod tests {
     fn folder_info_leaves_out_hidden_files_unless_shown() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        hide_in(&state, View::Files, &["vol", "coll", "orc"], "orc.stl", EditOp::Fill);
-        let tile = |show| item(&list_show(&state, View::Files, &["vol", "coll"], show), "orc").files;
-        let hidden = info_of(&state, View::Files, &["vol", "coll"], "orc", false);
+        hide_in(&state, &["vol", "coll", "orc"], "orc.stl", EditOp::Fill);
+        let tile = |show| item(&list_show(&state, &["vol", "coll"], show), "orc").files;
+        let hidden = info_of(&state, &["vol", "coll"], "orc", false);
         assert_eq!((hidden.files, hidden.bytes, tile(false)), (0, 0, 0));
         assert!(hidden.tags.is_empty());
-        let shown = info_of(&state, View::Files, &["vol", "coll"], "orc", true);
+        let shown = info_of(&state, &["vol", "coll"], "orc", true);
         assert_eq!((shown.files, shown.bytes, tile(true)), (1, 1, 1));
         assert_eq!(rows_of(&shown), [("hidden", "hidden", 1)]);
         // a hidden folder: counted through it with Show hidden on, and nothing in the parent without
-        hide_in(&state, View::Files, &["vol", "coll"], "elf", EditOp::Fill);
-        let coll = |show| info_of(&state, View::Files, &["vol"], "coll", show);
+        hide_in(&state, &["vol", "coll"], "elf", EditOp::Fill);
+        let coll = |show| info_of(&state, &["vol"], "coll", show);
         assert_eq!(coll(false).files, 0);
-        assert_eq!(item(&list_show(&state, View::Files, &["vol"], false), "coll").files, 0);
+        assert_eq!(item(&list_show(&state, &["vol"], false), "coll").files, 0);
         assert_eq!((coll(true).files, rows_of(&coll(true))), (2, vec![("hidden", "hidden", 2)]));
         // hovering the hidden folder itself (found by a `hidden:` search) shows what it holds
-        let elf = info_of(&state, View::Files, &["vol", "coll"], "elf", false);
+        let elf = info_of(&state, &["vol", "coll"], "elf", false);
         assert_eq!((elf.files, rows_of(&elf)), (1, vec![("hidden", "hidden", 1)]));
     }
 
@@ -1566,7 +1531,7 @@ mod tests {
     fn folder_info_of_a_vanished_node_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let r = crate::commands::folder_info_impl(&state, View::Files, segs(&["vol", "coll"]), "gone".into(), false);
+        let r = crate::commands::folder_info_impl(&state, segs(&["vol", "coll"]), "gone".into(), false);
         assert!(r.unwrap_err().contains("no longer exists"));
     }
 
@@ -1580,9 +1545,9 @@ mod tests {
     fn search_skips_hidden_items_unless_shown_or_asked() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill);
         let run = |q: &str, show: bool| {
-            crate::commands::search_impl(&state, View::Models, vec![], q.into(), SearchMode::Word, false, show).unwrap()
+            crate::commands::search_impl(&state, vec![], q.into(), SearchMode::Word, false, show).unwrap()
         };
         let names = |f: &Found| f.hits.iter().map(|h| h.item.name.clone()).collect::<Vec<_>>();
         assert!(names(&run("orc", false)).is_empty());
@@ -1592,7 +1557,7 @@ mod tests {
         let f = run("hidden:yes", false);
         assert_eq!(names(&f), ["orc"]);
         assert_eq!(f.hits[0].item.hide, Some("own"));
-        assert_eq!(f.hits[0].item.models, 1);
+        assert_eq!(f.hits[0].item.files, 1);
         assert_eq!(names(&run("orc hidden:yes", false)), ["orc", "orc.jpg", "orc.stl"]);
         let f = run("orc.stl hidden:yes", false);
         assert_eq!(names(&f), ["orc.stl"]);
@@ -1606,24 +1571,22 @@ mod tests {
     fn hidden_term_hits_render_with_hidden_aware_counts() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        let listed = item(&list_show(&state, View::Models, &["vol"], false), "coll").clone();
-        let full = item(&list_show(&state, View::Models, &["vol"], true), "coll").clone();
-        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
-        let pruned = item(&list_show(&state, View::Models, &["vol"], false), "coll").clone();
-        assert!(pruned.models < full.models, "{} vs {}", pruned.models, full.models);
-        let _ = listed;
-        let run = |q: &str| crate::commands::search_impl(&state, View::Models, segs(&["vol"]), q.into(), SearchMode::Word, false, false).unwrap();
+        let full = item(&list_show(&state, &["vol"], true), "coll").clone();
+        hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill);
+        let pruned = item(&list_show(&state, &["vol"], false), "coll").clone();
+        assert!(pruned.files < full.files, "{} vs {}", pruned.files, full.files);
+        let run = |q: &str| crate::commands::search_impl(&state, segs(&["vol"]), q.into(), SearchMode::Word, false, false).unwrap();
         for q in ["hidden:no", "coll hidden:no"] {
             let f = run(q);
             let hit = f.hits.iter().find(|h| h.item.name == "coll").unwrap_or_else(|| panic!("{q}: no coll hit"));
-            assert_eq!((hit.item.models, hit.item.files), (pruned.models, pruned.files), "{q}");
+            assert_eq!((hit.item.files, hit.item.images), (pruned.files, pruned.images), "{q}");
             assert_eq!(hit.item.pics.iter().map(|p| p.key.clone()).collect::<Vec<_>>(), pruned.pics.iter().map(|p| p.key.clone()).collect::<Vec<_>>(), "{q}");
             assert!(hit.item.pics.iter().all(|p| !p.key.ends_with("orc.jpg") && !p.key.ends_with("orc.stl")), "{q}");
         }
         // a hidden hit keeps its own counts and pictures
         let f = run("hidden:yes");
         let orc = f.hits.iter().find(|h| h.item.name == "orc").unwrap();
-        assert_eq!(orc.item.models, 1);
+        assert_eq!(orc.item.files, 1);
         assert!(orc.item.pics.iter().any(|p| p.key.ends_with("orc.jpg")));
     }
 
@@ -1631,12 +1594,12 @@ mod tests {
     fn tag_panel_data_reports_the_hide_state() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        hide_in(&state, View::Files, &["vol", "coll"], "orc", EditOp::Fill);
-        let own = crate::commands::node_tags_impl(&state, View::Files, segs(&["vol", "coll"]), "orc".into()).unwrap();
+        hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill);
+        let own = crate::commands::node_tags_impl(&state, segs(&["vol", "coll"]), "orc".into()).unwrap();
         assert_eq!((own.hide.as_deref(), own.hide_from), (Some("own"), None));
-        let below = crate::commands::node_tags_impl(&state, View::Files, segs(&["vol", "coll", "orc"]), "orc.stl".into()).unwrap();
+        let below = crate::commands::node_tags_impl(&state, segs(&["vol", "coll", "orc"]), "orc.stl".into()).unwrap();
         assert_eq!((below.hide.as_deref(), below.hide_from), (Some("inherited"), Some(segs(&["vol", "coll", "orc"]))));
-        let t = nodes_tags_impl(&state, View::Files, vec![tgt(&["vol", "coll"], "orc"), tgt(&["vol", "coll"], "elf"), tgt(&["vol", "coll", "orc"], "orc.stl")]).unwrap();
+        let t = nodes_tags_impl(&state, vec![tgt(&["vol", "coll"], "orc"), tgt(&["vol", "coll"], "elf"), tgt(&["vol", "coll", "orc"], "orc.stl")]).unwrap();
         assert_eq!(t.iter().map(|t| t.hide.as_deref()).collect::<Vec<_>>(), [Some("own"), None, Some("inherited")]);
         // the flag is no ordinary tag
         assert!(t.iter().all(|t| t.own.is_empty()));
@@ -1647,31 +1610,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let both = orc_elf();
-        let go = |op| edit_tags_impl(&state, View::Models, both.clone(), op, "hidden".into(), "hidden".into()).unwrap();
+        let go = |op| edit_tags_impl(&state, both.clone(), op, "hidden".into(), "hidden".into()).unwrap();
         assert_eq!(go(EditOp::Fill).changed, 2);
         assert_eq!(go(EditOp::Fill).changed, 0);
         assert_eq!(go(EditOp::Remove).changed, 2);
         assert_eq!(go(EditOp::Remove).changed, 0);
-        assert!(edit_tags_impl(&state, View::Models, both, EditOp::Add, "hidden".into(), "secret".into()).is_err());
+        assert!(edit_tags_impl(&state, both, EditOp::Add, "hidden".into(), "secret".into()).is_err());
         // hiding a tag is another thing and stays refused for the flag
-        assert!(crate::commands::hide_tag_impl(&state, View::Models, segs(&["vol", "coll"]), "orc".into(), "hidden".into(), "hidden".into()).is_err());
+        assert!(crate::commands::hide_tag_impl(&state, segs(&["vol", "coll"]), "orc".into(), "hidden".into(), "hidden".into()).is_err());
     }
 
     #[test]
     fn hidden_items_survive_a_reindex() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        hide_in(&state, View::Models, &["vol", "coll"], "orc", EditOp::Fill);
+        hide_in(&state, &["vol", "coll"], "orc", EditOp::Fill);
         reindex(&state);
-        assert_eq!(names_of(&list_show(&state, View::Models, &["vol", "coll"], false)), ["elf"]);
+        assert_eq!(names_of(&list_show(&state, &["vol", "coll"], false)), ["elf"]);
     }
 
     #[test]
     fn nodes_tags_reports_each_target() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "wip");
-        let n = nodes_tags_impl(&state, View::Models, orc_elf()).unwrap();
+        tag(&state, &["vol", "coll"], "orc", "user", "wip");
+        let n = nodes_tags_impl(&state, orc_elf()).unwrap();
         assert_eq!(n.len(), 2);
         assert!(has(&n[0].own, "user", "wip"));
         assert!(!has(&n[1].own, "user", "wip"));
@@ -1683,7 +1646,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         assert_eq!(edit(&state, orc_elf(), EditOp::Add, "user", "Paint"), EditResult { changed: 2, skipped: 0 });
-        let n = nodes_tags_impl(&state, View::Models, orc_elf()).unwrap();
+        let n = nodes_tags_impl(&state, orc_elf()).unwrap();
         assert!(n.iter().all(|t| has(&t.own, "user", "paint")));
     }
 
@@ -1691,9 +1654,9 @@ mod tests {
     fn edit_tags_fill_adds_where_missing() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "wip");
+        tag(&state, &["vol", "coll"], "orc", "user", "wip");
         assert_eq!(edit(&state, orc_elf(), EditOp::Fill, "user", "wip").changed, 1);
-        let n = nodes_tags_impl(&state, View::Models, orc_elf()).unwrap();
+        let n = nodes_tags_impl(&state, orc_elf()).unwrap();
         assert!(n.iter().all(|t| has(&t.own, "user", "wip")));
     }
 
@@ -1701,9 +1664,9 @@ mod tests {
     fn edit_tags_remove_only_where_present() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "user", "wip");
+        tag(&state, &["vol", "coll"], "orc", "user", "wip");
         assert_eq!(edit(&state, orc_elf(), EditOp::Remove, "user", "wip").changed, 1);
-        let n = nodes_tags_impl(&state, View::Models, orc_elf()).unwrap();
+        let n = nodes_tags_impl(&state, orc_elf()).unwrap();
         assert!(n.iter().all(|t| !has(&t.own, "user", "wip")));
         assert!(n.iter().all(|t| t.hidden.is_empty()));
     }
@@ -1713,40 +1676,40 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let gob = with_gob(dir.path(), &state);
-        tag(&state, View::Models, &["vol", "coll"], "gob", "support", "supported");
+        tag(&state, &["vol", "coll", "gob"], "supported", "support", "supported");
         let targets = vec![gob.clone(), tgt(&["vol", "coll"], "orc")];
         assert_eq!(edit(&state, targets, EditOp::Remove, "support", "supported").changed, 1);
-        let n = &nodes_tags_impl(&state, View::Models, vec![gob]).unwrap()[0];
+        let n = &nodes_tags_impl(&state, vec![gob]).unwrap()[0];
         assert!(!has(&n.own, "support", "supported"), "{:?}", n.own);
         assert!(has(&n.hidden, "support", "supported"), "{:?}", n.hidden);
     }
 
     #[test]
-    fn supported_toggles_on_and_off_a_plain_model() {
+    fn supported_toggles_on_and_off_a_plain_folder() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let orc = vec![tgt(&["vol", "coll"], "orc")];
         assert_eq!(edit(&state, orc.clone(), EditOp::Fill, "support", "supported").changed, 1);
-        let n = &nodes_tags_impl(&state, View::Models, orc.clone()).unwrap()[0];
+        let n = &nodes_tags_impl(&state, orc.clone()).unwrap()[0];
         assert!(n.own.iter().any(|t| t.kind == "support" && t.name == "supported" && t.by_user), "{:?}", n.own);
         // already on: nothing to do
         assert_eq!(edit(&state, orc.clone(), EditOp::Fill, "support", "supported").changed, 0);
         assert_eq!(edit(&state, orc.clone(), EditOp::Remove, "support", "supported").changed, 1);
-        let n = &nodes_tags_impl(&state, View::Models, orc.clone()).unwrap()[0];
+        let n = &nodes_tags_impl(&state, orc.clone()).unwrap()[0];
         assert!(!has(&n.own, "support", "supported") && n.hidden.is_empty(), "{:?}", n);
         // already off: nothing to do
         assert_eq!(edit(&state, orc, EditOp::Remove, "support", "supported").changed, 0);
     }
 
     #[test]
-    fn supported_off_then_on_again_on_a_generated_model() {
+    fn supported_off_then_on_again_where_generated() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let gob = with_gob(dir.path(), &state);
         assert_eq!(edit(&state, vec![gob.clone()], EditOp::Remove, "support", "supported").changed, 1);
         assert_eq!(edit(&state, vec![gob.clone()], EditOp::Remove, "support", "supported").changed, 0);
         assert_eq!(edit(&state, vec![gob.clone()], EditOp::Fill, "support", "supported").changed, 1);
-        let n = &nodes_tags_impl(&state, View::Models, vec![gob]).unwrap()[0];
+        let n = &nodes_tags_impl(&state, vec![gob]).unwrap()[0];
         assert!(has(&n.own, "support", "supported") && n.hidden.is_empty(), "{:?}", n);
     }
 
@@ -1756,17 +1719,17 @@ mod tests {
         let state = library(dir.path());
         with_gob(dir.path(), &state);
         let run = |q: &str| -> Vec<String> {
-            hit_names(&find(&state, View::Models, &[], q, SearchMode::Word, false)).into_iter().map(String::from).collect()
+            hit_names(&find(&state, &[], q, SearchMode::Word, false)).into_iter().map(String::from).collect()
         };
-        assert_eq!(run("supported:yes"), ["gob"]);
+        assert_eq!(run("supported:yes"), ["supported"]);
         let no = run("supported:no");
-        assert!(no.contains(&"orc".to_string()) && no.contains(&"elf".to_string()) && !no.contains(&"gob".to_string()), "{no:?}");
+        assert!(no.contains(&"orc".to_string()) && no.contains(&"elf".to_string()) && !no.contains(&"supported".to_string()), "{no:?}");
         assert!(run("supported:yes supported:no").is_empty());
         assert!(run("supported:").is_empty());
         assert!(run("tag:supported").is_empty());
-        tag(&state, View::Models, &["vol", "coll"], "orc", "support", "supported");
-        assert_eq!(run("SUPPORTED:Yes"), ["gob", "orc"]);
-        assert_eq!(run("supported:yes orc.stl"), ["orc.stl"]); // inherited from the model
+        tag(&state, &["vol", "coll"], "orc", "support", "supported");
+        assert_eq!(run("SUPPORTED:Yes"), ["supported", "orc"]);
+        assert_eq!(run("supported:yes orc.stl"), ["orc.stl"]); // inherited from the folder
         let all = crate::commands::all_tags_impl(&state).unwrap();
         assert!(all.iter().all(|t| t.kind != "support"), "{all:?}");
     }
@@ -1775,7 +1738,7 @@ mod tests {
     fn support_values_other_than_the_flag_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        assert!(edit_tags_impl(&state, View::Models, orc_elf(), EditOp::Add, "support".into(), "lychee".into()).is_err());
+        assert!(edit_tags_impl(&state, orc_elf(), EditOp::Add, "support".into(), "lychee".into()).is_err());
     }
 
     #[test]
@@ -1783,9 +1746,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let gob = with_gob(dir.path(), &state);
-        crate::commands::hide_tag_impl(&state, View::Models, segs(&["vol", "coll"]), "gob".into(), "support".into(), "supported".into()).unwrap();
+        crate::commands::hide_tag_impl(&state, segs(&["vol", "coll", "gob"]), "supported".into(), "support".into(), "supported".into()).unwrap();
         assert_eq!(edit(&state, vec![gob.clone()], EditOp::Fill, "support", "supported").changed, 1);
-        let n = &nodes_tags_impl(&state, View::Models, vec![gob]).unwrap()[0];
+        let n = &nodes_tags_impl(&state, vec![gob]).unwrap()[0];
         assert!(n.own.iter().any(|t| t.kind == "support" && t.name == "supported" && !t.by_user), "{:?}", n.own);
         assert!(n.hidden.is_empty());
     }
@@ -1793,18 +1756,16 @@ mod tests {
     #[test]
     fn edit_tags_skips_shadowed() {
         let dir = tempfile::tempdir().unwrap();
-        let state = library(dir.path());
-        std::fs::write(dir.path().join("lib/Vol/Coll/Orc/orc2.png"), crate::testutil::TINY_PNG).unwrap();
-        reindex(&state);
-        let images = tgt(&["vol", "coll", "orc"], "images");
-        let elf = tgt(&["vol", "coll"], "elf");
-        let orc = tgt(&["vol", "coll"], "orc");
-        assert_eq!(edit(&state, vec![images.clone(), elf.clone()], EditOp::Add, "user", "x"), EditResult { changed: 1, skipped: 1 });
-        let all = vec![images.clone(), elf, orc];
+        let state = shadow_state(dir.path());
+        let inner = tgt(&["vol", "orc"], "inner");
+        let elf = tgt(&["vol"], "elf");
+        let orc = tgt(&["vol"], "orc");
+        assert_eq!(edit(&state, vec![inner.clone(), elf.clone()], EditOp::Add, "user", "x"), EditResult { changed: 1, skipped: 1 });
+        let all = vec![inner.clone(), elf, orc];
         assert_eq!(edit(&state, all.clone(), EditOp::Add, "user", "y"), EditResult { changed: 2, skipped: 0 });
-        let n = nodes_tags_impl(&state, View::Models, all).unwrap();
+        let n = nodes_tags_impl(&state, all).unwrap();
         assert!(!n[0].editable && n[0].covered);
-        let n = nodes_tags_impl(&state, View::Models, vec![images]).unwrap();
+        let n = nodes_tags_impl(&state, vec![inner]).unwrap();
         assert!(!n[0].editable && !n[0].covered);
     }
 
@@ -1812,9 +1773,9 @@ mod tests {
     fn edit_tags_refuses_edition() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
-        assert!(edit_tags_impl(&state, View::Models, orc_elf(), EditOp::Add, "edition".into(), "x".into()).is_err());
-        assert!(edit_tags_impl(&state, View::Models, orc_elf(), EditOp::Fill, "edition".into(), "x".into()).is_err());
-        let n = nodes_tags_impl(&state, View::Models, orc_elf()).unwrap();
+        assert!(edit_tags_impl(&state, orc_elf(), EditOp::Add, "edition".into(), "x".into()).is_err());
+        assert!(edit_tags_impl(&state, orc_elf(), EditOp::Fill, "edition".into(), "x".into()).is_err());
+        let n = nodes_tags_impl(&state, orc_elf()).unwrap();
         assert!(n.iter().all(|t| !has(&t.own, "edition", "x")));
     }
 
@@ -1830,7 +1791,7 @@ mod tests {
         TagView { kind: kind.into(), name: name.into(), by_user }
     }
 
-    /// `vol/pack/{gob/gob.stl, plain/plain.stl}` in both views. `pack` has the user-set creator
+    /// `vol/pack/{gob/gob.stl, plain/plain.stl}`. `pack` has the user-set creator
     /// `zed` and tag `wip`; `gob` has the generated creator `acme` and flag `supported`.
     fn inherit_fixture() -> (Views, UserTags) {
         let mut t = Tree::new();
@@ -1847,12 +1808,12 @@ mod tests {
         t.nodes[gob].info.tags = vec![gtag(TagKind::Creator, "acme", false), gtag(TagKind::Support, "supported", false)];
         let mut user = UserTags::default();
         user.set.insert("kp".into(), vec![gtag(TagKind::Creator, "zed", true), gtag(TagKind::User, "wip", true)]);
-        let views = Views { models: ViewTree::new(t.clone()), files: ViewTree::new(t), generated: Vec::new() };
+        let views = Views { files: ViewTree::new(t), generated: Vec::new() };
         (views, user)
     }
 
-    fn list_at(views: &Views, view: View, user: &UserTags, path: &[&str]) -> Listing {
-        list(views, view, &segs(path), &HashMap::new(), user, &Shown::new(["stl"]), &Hide::none())
+    fn list_at(views: &Views, user: &UserTags, path: &[&str]) -> Listing {
+        list(views, &segs(path), &HashMap::new(), user, &Shown::new(["stl"]), &Hide::none())
     }
 
     fn inherited_of(l: &Listing, name: &str) -> Vec<TagView> {
@@ -1862,48 +1823,40 @@ mod tests {
     #[test]
     fn items_inherit_the_tags_of_the_folders_above() {
         let (views, user) = inherit_fixture();
-        for view in [View::Models, View::Files] {
-            let l = list_at(&views, view, &user, &["vol", "pack"]);
-            // a user-set creator above masks the model's generated one
-            assert_eq!(item(&l, "gob").tags, [tvu("support", "supported", false)], "{view:?}");
-            assert_eq!(inherited_of(&l, "gob"), [tvu("user", "wip", true), tvu("creator", "zed", true)], "{view:?}");
-            assert!(item(&l, "plain").tags.is_empty());
-            assert_eq!(inherited_of(&l, "plain"), [tvu("user", "wip", true), tvu("creator", "zed", true)]);
-            // the folder's own tags are its own, nothing is inherited at the top
-            let l = list_at(&views, view, &user, &["vol"]);
-            assert_eq!(item(&l, "pack").tags, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
-            assert!(inherited_of(&l, "pack").is_empty());
-            assert!(inherited_of(&list_at(&views, view, &user, &[]), "vol").is_empty());
-        }
+        let l = list_at(&views, &user, &["vol", "pack"]);
+        // a user-set creator above masks the folder's generated one
+        assert_eq!(item(&l, "gob").tags, [tvu("support", "supported", false)]);
+        assert_eq!(inherited_of(&l, "gob"), [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+        assert!(item(&l, "plain").tags.is_empty());
+        assert_eq!(inherited_of(&l, "plain"), [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+        // the folder's own tags are its own, nothing is inherited at the top
+        let l = list_at(&views, &user, &["vol"]);
+        assert_eq!(item(&l, "pack").tags, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+        assert!(inherited_of(&l, "pack").is_empty());
+        assert!(inherited_of(&list_at(&views, &user, &[]), "vol").is_empty());
     }
 
     #[test]
     fn inheritance_reaches_through_several_levels_and_carries_flags() {
         let (views, user) = inherit_fixture();
-        for view in [View::Models, View::Files] {
-            let l = list_at(&views, view, &user, &["vol", "pack", "gob"]);
-            let stl = item(&l, "gob.stl");
-            assert!(stl.tags.is_empty());
-            // `acme` stays masked all the way down; the flag turns on below the model
-            assert_eq!(
-                stl.inherited,
-                [tvu("user", "wip", true), tvu("support", "supported", false), tvu("creator", "zed", true)],
-                "{view:?}"
-            );
-        }
+        let l = list_at(&views, &user, &["vol", "pack", "gob"]);
+        let stl = item(&l, "gob.stl");
+        assert!(stl.tags.is_empty());
+        // `acme` stays masked all the way down; the flag turns on below the folder
+        assert_eq!(stl.inherited, [tvu("user", "wip", true), tvu("support", "supported", false), tvu("creator", "zed", true)]);
     }
 
     #[test]
     fn an_inherited_tag_the_item_has_too_is_shown_once() {
         let (views, mut user) = inherit_fixture();
         user.set.insert("kg".into(), vec![gtag(TagKind::User, "wip", true)]);
-        let l = list_at(&views, View::Models, &user, &["vol", "pack"]);
+        let l = list_at(&views, &user, &["vol", "pack"]);
         let gob = item(&l, "gob");
         assert_eq!(gob.tags, [tvu("user", "wip", true), tvu("support", "supported", false)]);
         assert_eq!(gob.inherited, [tvu("creator", "zed", true)]);
         // a flag set by the user above and generated here is the same tag: own wins
         user.set.get_mut("kp").unwrap().push(gtag(TagKind::Support, "supported", true));
-        let l = list_at(&views, View::Models, &user, &["vol", "pack"]);
+        let l = list_at(&views, &user, &["vol", "pack"]);
         assert_eq!(item(&l, "gob").inherited, [tvu("creator", "zed", true)]);
         assert_eq!(item(&l, "plain").inherited, [tvu("user", "wip", true), tvu("support", "supported", true), tvu("creator", "zed", true)]);
     }
@@ -1914,33 +1867,31 @@ mod tests {
         fn q(text: &str) -> Query<'_> {
             Query { text, mode: SearchMode::Word, case_sensitive: false }
         }
-        for view in [View::Models, View::Files] {
-            let at = |scope: &[&str], text: &str| {
-                search(&views, view, &segs(scope), &q(text), &HashMap::new(), &user, &Shown::new(["stl"]), &Hide::none()).unwrap()
-            };
-            let f = at(&[], "gob");
-            assert_eq!(hit_names(&f), ["gob", "gob.stl"]);
-            assert_eq!(f.hits[0].item.inherited, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
-            assert_eq!(f.hits[0].item.tags, [tvu("support", "supported", false)]);
-            assert_eq!(f.hits[1].item.inherited.len(), 3, "{view:?}");
-            // a scope inside the pack still sees the pack's tags
-            let f = at(&["vol", "pack", "gob"], "gob.stl");
-            assert_eq!(hit_names(&f), ["gob.stl"]);
-            assert_eq!(f.hits[0].item.inherited, [tvu("user", "wip", true), tvu("support", "supported", false), tvu("creator", "zed", true)]);
-            // tag terms don't change what a hit inherits
-            let f = at(&[], "tag:wip plain");
-            assert_eq!(hit_names(&f), ["plain", "plain.stl"]);
-            assert_eq!(f.hits[1].item.inherited, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
-        }
+        let at = |scope: &[&str], text: &str| {
+            search(&views, &segs(scope), &q(text), &HashMap::new(), &user, &Shown::new(["stl"]), &Hide::none()).unwrap()
+        };
+        let f = at(&[], "gob");
+        assert_eq!(hit_names(&f), ["gob", "gob.stl"]);
+        assert_eq!(f.hits[0].item.inherited, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
+        assert_eq!(f.hits[0].item.tags, [tvu("support", "supported", false)]);
+        assert_eq!(f.hits[1].item.inherited.len(), 3);
+        // a scope inside the pack still sees the pack's tags
+        let f = at(&["vol", "pack", "gob"], "gob.stl");
+        assert_eq!(hit_names(&f), ["gob.stl"]);
+        assert_eq!(f.hits[0].item.inherited, [tvu("user", "wip", true), tvu("support", "supported", false), tvu("creator", "zed", true)]);
+        // tag terms don't change what a hit inherits
+        let f = at(&[], "tag:wip plain");
+        assert_eq!(hit_names(&f), ["plain", "plain.stl"]);
+        assert_eq!(f.hits[1].item.inherited, [tvu("user", "wip", true), tvu("creator", "zed", true)]);
     }
 
     #[test]
     fn inherited_serializes_camel_case() {
         let (views, user) = inherit_fixture();
-        let l = list_at(&views, View::Models, &user, &["vol", "pack"]);
+        let l = list_at(&views, &user, &["vol", "pack"]);
         let v = serde_json::to_value(&l).unwrap();
         assert_eq!(v["items"][1]["inherited"][0], serde_json::json!({ "kind": "user", "name": "wip", "byUser": true }));
-        let f = search(&views, View::Models, &[], &Query { text: "gob", mode: SearchMode::Word, case_sensitive: false }, &HashMap::new(), &user, &Shown::new(["stl"]), &Hide::none()).unwrap();
+        let f = search(&views, &[], &Query { text: "gob", mode: SearchMode::Word, case_sensitive: false }, &HashMap::new(), &user, &Shown::new(["stl"]), &Hide::none()).unwrap();
         assert!(serde_json::to_value(&f).unwrap()["hits"][0]["inherited"].is_array());
     }
 
@@ -1985,7 +1936,7 @@ mod tests {
         assert_eq!((h.item.kind, h.item.badge.as_deref(), h.item.openable), ("archive", Some("zip"), true));
         assert!(h.marks.is_empty());
         // a hit works with (parent, name), like a search hit
-        let l = list_folder_impl(&state, View::Files, h.parent.clone()).unwrap();
+        let l = list_folder_impl(&state, h.parent.clone()).unwrap();
         assert!(l.items.iter().any(|i| i.name == h.item.name));
     }
 
@@ -2019,13 +1970,13 @@ mod tests {
     fn hidden_archives_dont_count_unless_shown() {
         let dir = tempfile::tempdir().unwrap();
         let state = kit_state(dir.path());
-        hide_in(&state, View::Files, &["vol", "b"], "other name", EditOp::Fill);
+        hide_in(&state, &["vol", "b"], "other name", EditOp::Fill);
         assert_eq!(dupe_names(&dupes_at(&state, &[], false)), [["vol/a/kit", "vol/c/third"]]);
         let d = dupes_at(&state, &[], true);
         assert_eq!(dupe_names(&d), [["vol/a/kit", "vol/b/other name", "vol/c/third"]]);
         assert_eq!(d.sets[0].hits.iter().map(|h| h.item.hide).collect::<Vec<_>>(), [None, Some("own"), None]);
         // two hidden leave one: no set
-        hide_in(&state, View::Files, &["vol", "c"], "third", EditOp::Fill);
+        hide_in(&state, &["vol", "c"], "third", EditOp::Fill);
         assert!(dupes_at(&state, &[], false).sets.is_empty());
         assert_eq!(dupes_at(&state, &[], true).sets[0].hits.len(), 3);
     }
@@ -2034,7 +1985,7 @@ mod tests {
     fn archives_under_a_hidden_folder_dont_count_and_show_dimmed() {
         let dir = tempfile::tempdir().unwrap();
         let state = kit_state(dir.path());
-        hide_in(&state, View::Files, &["vol"], "b", EditOp::Fill);
+        hide_in(&state, &["vol"], "b", EditOp::Fill);
         assert_eq!(dupe_names(&dupes_at(&state, &[], false)), [["vol/a/kit", "vol/c/third"]]);
         let d = dupes_at(&state, &[], true);
         assert_eq!(d.sets[0].hits.iter().map(|h| h.item.hide).collect::<Vec<_>>(), [None, Some("inherited"), None]);
@@ -2068,7 +2019,7 @@ mod tests {
         let views = state.views().unwrap();
         let d = state.dupes(&views).unwrap();
         let user = crate::commands::user_tags(&state).unwrap();
-        let hide = state.hide(&views, View::Files, &user, false);
+        let hide = state.hide(&views, &user, false);
         let run = |limit| find_duplicates(&views, &d, &[], &HashMap::new(), &user, &state.shown, &hide, limit);
         let all = run(5);
         assert_eq!((all.sets.len(), all.truncated), (2, false));

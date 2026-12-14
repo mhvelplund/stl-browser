@@ -1,5 +1,4 @@
-//! Drag-out and Extract to…: both write the dragged items' subtrees as the current view shows
-//! them. A drag hands Explorer virtual files (`stl-drag`); Extract to… writes them to a folder
+//! Drag-out and Extract to…: both write the dragged items' subtrees as the listings show them. A drag hands Explorer virtual files (`stl-drag`); Extract to… writes them to a folder
 //! on a background thread with `extract-progress` / `extract-done` events.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +12,7 @@ use stl_scan::extract::SourceKind;
 use stl_scan::session::ExtractSession;
 use tauri::{AppHandle, Emitter};
 
-use crate::browse::{Target, View, Views, visible};
+use crate::browse::{Target, Views, visible};
 use crate::state::AppState;
 
 pub const EXTRACT_BUSY: &str = "an extraction is already running";
@@ -22,8 +21,8 @@ pub const INDEX_BUSY: &str = "the index is being updated; try again when it is d
 /// The nodes of `targets` (each a child of the folder at exactly its `path`), in order and
 /// without repeats; a target inside another target is dropped, so nothing is written twice.
 /// An error when the UI is stale.
-pub fn nodes_for(views: &Views, view: View, targets: &[Target]) -> Result<Vec<NodeId>, String> {
-    let t = &views.get(view).tree;
+pub fn nodes_for(views: &Views, targets: &[Target]) -> Result<Vec<NodeId>, String> {
+    let t = &views.files.tree;
     let lower = |v: &[String]| v.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
     let full: Vec<Vec<String>> = targets.iter().map(|g| [lower(&g.path), vec![g.name.to_lowercase()]].concat()).collect();
     let mut ids = Vec::new();
@@ -56,22 +55,22 @@ pub struct Export {
 
 /// The files and folders to write for `targets`, and how many items were skipped (locked
 /// archives). Nothing is left out for being hidden.
-pub fn build_export(state: &AppState, view: View, targets: &[Target]) -> Result<(Vec<ExportFile>, u32), String> {
-    let e = build_export_hiding(state, view, targets, true)?;
+pub fn build_export(state: &AppState, targets: &[Target]) -> Result<(Vec<ExportFile>, u32), String> {
+    let e = build_export_hiding(state, targets, true)?;
     Ok((e.files, e.skipped))
 }
 
 /// `build_export` that, unless `show_hidden`, leaves out the hidden items below the targets and
 /// counts their files. The targets themselves are always written: the user chose them.
-pub fn build_export_hiding(state: &AppState, view: View, targets: &[Target], show_hidden: bool) -> Result<Export, String> {
+pub fn build_export_hiding(state: &AppState, targets: &[Target], show_hidden: bool) -> Result<Export, String> {
     // during a run, re-listed sources reuse entry ids while the views still hold the old ones
     if state.is_indexing() {
         return Err(INDEX_BUSY.into());
     }
     let views = state.views()?;
-    let ids = nodes_for(&views, view, targets)?;
+    let ids = nodes_for(&views, targets)?;
     let items = if show_hidden { Default::default() } else { crate::commands::user_tags(state)?.hidden_items() };
-    let plan = export_plan_hiding(&views.get(view).tree, &ids, &|n| visible(&state.shown, n), &|n| items.is_hidden(n));
+    let plan = export_plan_hiding(&views.files.tree, &ids, &|n| visible(&state.shown, n), &|n| items.is_hidden(n));
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let files = resolve_plan(&conn, &plan).map_err(|e| e.to_string())?;
     Ok(Export { files, skipped: plan.skipped, hidden: plan.hidden })
@@ -157,19 +156,18 @@ pub fn extract_worker(
     }
 }
 
-/// Write `targets` (items of `view`) into `dest` in the background. Returns
+/// Write `targets` into `dest` in the background. Returns
 /// once the work is queued; one extraction runs at a time.
 #[tauri::command(async)]
 pub fn extract_to(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
-    view: View,
     targets: Vec<Target>,
     dest: String,
     show_hidden: bool,
 ) -> Result<(), String> {
     let guard = state.try_begin_extract().ok_or(EXTRACT_BUSY)?;
-    let Export { files, skipped, hidden } = build_export_hiding(&state, view, &targets, show_hidden)?;
+    let Export { files, skipped, hidden } = build_export_hiding(&state, &targets, show_hidden)?;
     let dest = PathBuf::from(dest);
     if !dest.is_dir() {
         return Err(format!("{} is not a folder", dest.display()));
@@ -235,13 +233,13 @@ fn mark_downloaded(path: &Path) {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn mark_downloaded(_: &Path) {}
 
-/// A path to open the file `name` (in the folder at `path` of `view`) from: a loose file's own
+/// A path to open the file `name` (in the folder at `path`) from: a loose file's own
 /// path, or a copy of an archive member written to a new folder below `tmp`.
-pub fn stage_for_open(state: &AppState, view: View, path: &[String], name: &str, tmp: &Path) -> Result<PathBuf, String> {
+pub fn stage_for_open(state: &AppState, path: &[String], name: &str, tmp: &Path) -> Result<PathBuf, String> {
     if !openable(name) {
         return Err(format!("{name} is not a model, picture or document, so it is not opened (use Extract to…)"));
     }
-    let (files, skipped) = build_export(state, view, &[Target { path: path.to_vec(), name: name.to_string() }])?;
+    let (files, skipped) = build_export(state, &[Target { path: path.to_vec(), name: name.to_string() }])?;
     let f = match files.as_slice() {
         [f] if !f.is_dir => f,
         [] if skipped > 0 => return Err(format!("{name} is locked")),
@@ -264,11 +262,11 @@ pub fn stage_for_open(state: &AppState, view: View, path: &[String], name: &str,
     Ok(out)
 }
 
-/// Open the file `name` (in the folder at `path` of `view`) in its default app; a file in an
+/// Open the file `name` (in the folder at `path`) in its default app; a file in an
 /// archive is extracted to a temp folder first.
 #[tauri::command(async)]
-pub fn open_file(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String) -> Result<(), String> {
-    let p = stage_for_open(&state, view, &path, &name, &open_dir())?;
+pub fn open_file(state: tauri::State<'_, AppState>, path: Vec<String>, name: String) -> Result<(), String> {
+    let p = stage_for_open(&state, &path, &name, &open_dir())?;
     tauri_plugin_opener::open_path(&p, None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -320,17 +318,16 @@ mod drag {
     }
 }
 
-/// Start dragging `targets` (items of `view`) out of the window. The drag runs
+/// Start dragging `targets` out of the window. The drag runs
 /// on the main thread; it is skipped if the mouse button was released in the meantime.
 #[tauri::command(async)]
 pub fn begin_drag(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
-    view: View,
     targets: Vec<Target>,
     show_hidden: bool,
 ) -> Result<DragInfo, String> {
-    let Export { files, skipped, hidden } = build_export_hiding(&state, view, &targets, show_hidden)?;
+    let Export { files, skipped, hidden } = build_export_hiding(&state, &targets, show_hidden)?;
     if files.is_empty() {
         return Err("nothing to drag: locked archives can't be extracted".into());
     }
@@ -402,10 +399,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let tmp = dir.path().join("open");
-        let p = stage_for_open(&state, View::Files, &segs(&["vol", "coll", "orc"]), "orc.stl", &tmp).unwrap();
+        let p = stage_for_open(&state, &segs(&["vol", "coll", "orc"]), "orc.stl", &tmp).unwrap();
         assert_eq!(p, dir.path().join("lib/Vol/Coll/Orc/orc.stl"));
         assert!(!tmp.exists());
-        assert!(stage_for_open(&state, View::Files, &segs(&["vol", "coll"]), "orc", &tmp).is_err());
+        assert!(stage_for_open(&state, &segs(&["vol", "coll"]), "orc", &tmp).is_err());
     }
 
     #[test]
@@ -420,7 +417,7 @@ mod tests {
         assert!(done.ok, "{:?}", done.error);
         state.set_views(views.unwrap());
         let tmp = dir.path().join("open");
-        let p = stage_for_open(&state, View::Files, &segs(&["vol", "coll", "kit", "kit"]), "k.stl", &tmp).unwrap();
+        let p = stage_for_open(&state, &segs(&["vol", "coll", "kit", "kit"]), "k.stl", &tmp).unwrap();
         assert!(p.starts_with(&tmp), "{}", p.display());
         assert_eq!(p.file_name().unwrap(), "k.stl");
         assert_eq!(std::fs::read(&p).unwrap(), b"kk");
@@ -456,7 +453,7 @@ mod tests {
         let state = library(dir.path());
         let tmp = dir.path().join("open");
         for name in ["setup.exe", "run.bat", "x.lnk", "page.html", "a.js"] {
-            let e = stage_for_open(&state, View::Models, &segs(&["vol", "coll", "orc"]), name, &tmp).unwrap_err();
+            let e = stage_for_open(&state, &segs(&["vol", "coll", "orc"]), name, &tmp).unwrap_err();
             assert!(e.contains("not opened"), "{name}: {e}");
         }
         assert!(openable("notes.txt") && openable("guide.pdf") && openable("orc.STL") && openable("x.lys") && openable("p.jpg"));
@@ -467,7 +464,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let views = state.views().unwrap();
-        let ids = nodes_for(&views, View::Files, &[tg(&["vol", "coll"], "Orc"), tg(&["vol", "coll", "elf"], "elf.stl")]).unwrap();
+        let ids = nodes_for(&views, &[tg(&["vol", "coll"], "Orc"), tg(&["vol", "coll", "elf"], "elf.stl")]).unwrap();
         let names: Vec<_> = ids.iter().map(|&i| views.files.tree.nodes[i].name.as_str()).collect();
         assert_eq!(names, ["orc", "elf.stl"]);
     }
@@ -477,12 +474,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let views = state.views().unwrap();
-        assert!(nodes_for(&views, View::Files, &[tg(&["vol", "coll"], "gone")]).is_err());
-        assert!(nodes_for(&views, View::Files, &[tg(&["vol", "nope"], "orc")]).is_err());
+        assert!(nodes_for(&views, &[tg(&["vol", "coll"], "gone")]).is_err());
+        assert!(nodes_for(&views, &[tg(&["vol", "nope"], "orc")]).is_err());
     }
 
     fn hide_file(state: &AppState, path: &[&str], name: &str) {
-        crate::commands::edit_tags_impl(state, View::Files, vec![tg(path, name)], crate::commands::EditOp::Fill, "hidden".into(), "hidden".into()).unwrap();
+        crate::commands::edit_tags_impl(state, vec![tg(path, name)], crate::commands::EditOp::Fill, "hidden".into(), "hidden".into()).unwrap();
     }
 
     #[test]
@@ -491,15 +488,15 @@ mod tests {
         let state = library(dir.path());
         hide_file(&state, &["vol", "coll", "orc"], "notes.txt");
         let target = tgs(&["vol", "coll"], &["orc"]);
-        let e = build_export_hiding(&state, View::Files, &target, false).unwrap();
+        let e = build_export_hiding(&state, &target, false).unwrap();
         assert_eq!(rels(&e.files), ["orc", "orc/orc.jpg", "orc/orc.stl"]);
         assert_eq!((e.hidden, e.skipped), (1, 0));
         // with Show hidden on everything is written
-        let e = build_export_hiding(&state, View::Files, &target, true).unwrap();
+        let e = build_export_hiding(&state, &target, true).unwrap();
         assert_eq!(rels(&e.files), ["orc", "orc/notes.txt", "orc/orc.jpg", "orc/orc.stl"]);
         assert_eq!(e.hidden, 0);
         // a hidden item chosen on its own is written
-        let e = build_export_hiding(&state, View::Files, &tgs(&["vol", "coll", "orc"], &["notes.txt"]), false).unwrap();
+        let e = build_export_hiding(&state, &tgs(&["vol", "coll", "orc"], &["notes.txt"]), false).unwrap();
         assert_eq!(rels(&e.files), ["notes.txt"]);
         assert_eq!(e.hidden, 0);
     }
@@ -509,10 +506,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         hide_file(&state, &["vol", "coll"], "orc");
-        let e = build_export_hiding(&state, View::Files, &tgs(&["vol", "coll"], &["orc"]), false).unwrap();
+        let e = build_export_hiding(&state, &tgs(&["vol", "coll"], &["orc"]), false).unwrap();
         assert_eq!(rels(&e.files), ["orc", "orc/notes.txt", "orc/orc.jpg", "orc/orc.stl"]);
         // but from the folder above, it is a hidden item below the target
-        let e = build_export_hiding(&state, View::Files, &tgs(&["vol"], &["coll"]), false).unwrap();
+        let e = build_export_hiding(&state, &tgs(&["vol"], &["coll"]), false).unwrap();
         assert_eq!(rels(&e.files), ["coll", "coll/elf", "coll/elf/elf.stl"]);
         assert_eq!(e.hidden, 3);
     }
@@ -523,11 +520,11 @@ mod tests {
         let state = library(dir.path());
         let both = [tg(&["vol", "coll", "orc"], "orc.stl"), tg(&["Vol", "coll"], "Orc")];
         let views = state.views().unwrap();
-        let ids = nodes_for(&views, View::Files, &both).unwrap();
+        let ids = nodes_for(&views, &both).unwrap();
         let names: Vec<_> = ids.iter().map(|&i| views.files.tree.nodes[i].name.as_str()).collect();
         assert_eq!(names, ["orc"]);
         drop(views);
-        let (files, _) = build_export(&state, View::Files, &both).unwrap();
+        let (files, _) = build_export(&state, &both).unwrap();
         assert_eq!(rels(&files), ["orc", "orc/notes.txt", "orc/orc.jpg", "orc/orc.stl"]);
     }
 
@@ -539,7 +536,7 @@ mod tests {
         let (done, views) = crate::indexer::run_index(&state.db_path(), None, &AtomicBool::new(false), &mut |_| {});
         assert!(done.ok, "{:?}", done.error);
         state.set_views(views.unwrap());
-        let (files, _) = build_export(&state, View::Files, &[tg(&["vol", "coll", "orc"], "orc.stl"), tg(&["vol", "coll", "elf"], "orc.stl")]).unwrap();
+        let (files, _) = build_export(&state, &[tg(&["vol", "coll", "orc"], "orc.stl"), tg(&["vol", "coll", "elf"], "orc.stl")]).unwrap();
         let r = rels(&files);
         assert_eq!(r.len(), 2, "{r:?}");
         assert_eq!(r[0], "orc.stl");
@@ -550,18 +547,16 @@ mod tests {
     fn build_export_takes_the_shown_files() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = library(dir.path());
-        let (files, _) = build_export(&state, View::Files, &tgs(&["vol", "coll"], &["orc"])).unwrap();
+        let (files, _) = build_export(&state, &tgs(&["vol", "coll"], &["orc"])).unwrap();
         assert_eq!(rels(&files), ["orc", "orc/notes.txt", "orc/orc.jpg", "orc/orc.stl"]);
         state.shown = Shown::new(["stl", "jpg"]);
-        let (files, skipped) = build_export(&state, View::Files, &tgs(&["vol", "coll"], &["orc"])).unwrap();
+        let (files, skipped) = build_export(&state, &tgs(&["vol", "coll"], &["orc"])).unwrap();
         assert_eq!(rels(&files), ["orc", "orc/orc.jpg", "orc/orc.stl"]);
         assert_eq!(skipped, 0);
         assert!(files[2].loc.is_some());
-        let (files, _) = build_export(&state, View::Models, &tgs(&["vol", "coll"], &["orc"])).unwrap();
-        assert!(!rels(&files).contains(&"orc/docs/notes.txt"), "{:?}", rels(&files));
         state.shown = Shown::defaults();
-        let (files, _) = build_export(&state, View::Models, &tgs(&["vol", "coll"], &["orc"])).unwrap();
-        assert!(rels(&files).contains(&"orc/docs/notes.txt"), "{:?}", rels(&files));
+        let (files, _) = build_export(&state, &tgs(&["vol", "coll"], &["orc"])).unwrap();
+        assert!(rels(&files).contains(&"orc/notes.txt"), "{:?}", rels(&files));
     }
 
     #[test]
@@ -572,7 +567,7 @@ mod tests {
         let out = dir.path().join("out");
         std::fs::create_dir(&out).unwrap();
         let run = || {
-            let (files, skipped) = build_export(&state, View::Files, &tgs(&["vol", "coll"], &["orc", "elf"])).unwrap();
+            let (files, skipped) = build_export(&state, &tgs(&["vol", "coll"], &["orc", "elf"])).unwrap();
             let mut seen = 0;
             let done = extract_worker(files, skipped, &out, &AtomicBool::new(false), &mut |p| {
                 seen += 1;
@@ -599,10 +594,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
         let g = state.try_begin_index().unwrap();
-        let err = build_export(&state, View::Files, &tgs(&["vol", "coll"], &["orc"])).unwrap_err();
+        let err = build_export(&state, &tgs(&["vol", "coll"], &["orc"])).unwrap_err();
         assert_eq!(err, INDEX_BUSY);
         drop(g);
-        assert!(build_export(&state, View::Files, &tgs(&["vol", "coll"], &["orc"])).is_ok());
+        assert!(build_export(&state, &tgs(&["vol", "coll"], &["orc"])).is_ok());
     }
 
     #[test]
@@ -622,7 +617,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut state = library(dir.path());
         state.shown = Shown::new(["stl", "jpg"]);
-        let (files, _) = build_export(&state, View::Files, &tgs(&["vol", "coll"], &["orc"])).unwrap();
+        let (files, _) = build_export(&state, &tgs(&["vol", "coll"], &["orc"])).unwrap();
         let d = drag::descriptors(&files);
         assert_eq!(d[2].rel, "orc/orc.stl");
         assert_eq!(d[2].size, Some(1));
@@ -636,7 +631,7 @@ mod tests {
 
     /// The whole drag pipeline on real data, dropped on the shell's own drop target for a temp
     /// folder (what Explorer does on a real drop). Needs an indexed `STL_BROWSER_HOME` and
-    /// `STL_BROWSER_DRAG_CHECK="models|<folder/path>|<name>"`; prints where the files went.
+    /// `STL_BROWSER_DRAG_CHECK="<folder/path>|<name>"`; prints where the files went.
     #[cfg(windows)]
     #[test]
     #[ignore]
@@ -650,10 +645,9 @@ mod tests {
 
         let check = std::env::var("STL_BROWSER_DRAG_CHECK").expect("STL_BROWSER_DRAG_CHECK");
         let parts: Vec<&str> = check.split('|').collect();
-        let view = if parts[0] == "files" { View::Files } else { View::Models };
-        let path: Vec<String> = parts[1].split('/').map(String::from).collect();
+        let path: Vec<String> = parts[0].split('/').map(String::from).collect();
         let state = AppState::open(stl_index::paths::app_dir()).unwrap();
-        let (files, _) = build_export(&state, view, &[Target { path, name: parts[2].to_string() }]).unwrap();
+        let (files, _) = build_export(&state, &[Target { path, name: parts[1].to_string() }]).unwrap();
         let want: Vec<(String, u64)> = files.iter().filter(|f| !f.is_dir).map(|f| (f.rel.clone(), f.loc.as_ref().unwrap().size.unwrap())).collect();
         let prepared = drag::prepare(files).unwrap();
         let dest = tempfile::tempdir().unwrap().keep();

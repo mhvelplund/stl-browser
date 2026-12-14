@@ -2,7 +2,7 @@
   // Duplicate results as tiles, one section per set under its header. Not virtualized (a result has
   // at most 1000 tiles), so the rubber band and the visible range come from the DOM.
   import type { SvelteMap } from "svelte/reactivity";
-  import type { Hit, View } from "./api";
+  import type { Hit } from "./api";
   import type { Rect } from "./band";
   import { bandGesture } from "./bandgesture";
   import { current, type Extras } from "./carousel";
@@ -13,7 +13,6 @@
   let {
     hits,
     headers,
-    view,
     scope,
     selected,
     onSelect,
@@ -33,7 +32,6 @@
     hits: Hit[];
     /** The header of each set, by the index of its first hit. */
     headers: Map<number, string>;
-    view: View;
     scope: string[];
     /** The selected hits' `hitId`. */
     selected: ReadonlySet<string>;
@@ -123,7 +121,6 @@
         <div class="cell" data-i={s.at + k}>
           <Tile
             item={h}
-            {view}
             selected={selected.has(hitId(h))}
             slot={current(h, chosen, extras)}
             caption={whereShort(h.parent, scope)}

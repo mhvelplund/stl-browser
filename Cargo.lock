@@ -76,9 +76,11 @@ name = "app"
 version = "1.7.0"
 dependencies = [
  "libc",
+ "objc2-foundation",
  "rusqlite",
  "serde",
  "serde_json",
+ "sevenz-rust2",
  "stl-core",
  "stl-drag",
  "stl-index",

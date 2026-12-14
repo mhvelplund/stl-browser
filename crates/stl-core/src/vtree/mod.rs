@@ -1,12 +1,12 @@
-//! The virtual folder tree shown by both views, and the naming rules they share: lowercase
-//! names, `_N` postfixes for clashes, hover (real) paths with `!` at archive boundaries.
+//! The virtual folder tree (the Files tree the UI shows, and the resolver's model tree behind the
+//! generated tags), and the naming rules they share: lowercase names, `_N` postfixes for clashes,
+//! hover (real) paths with `!` at archive boundaries.
 //! See `docs/virtual-tree.md`.
 pub mod dupes;
 pub mod export;
 pub mod filter;
 pub mod hide;
 pub mod info;
-pub mod locate;
 pub mod files;
 pub mod models;
 pub mod search;

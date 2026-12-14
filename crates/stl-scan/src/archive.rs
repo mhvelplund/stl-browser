@@ -24,7 +24,7 @@ impl ArchiveInput {
         }
     }
 
-    fn reader(&self) -> Result<Box<dyn ReadSeek>, ScanError> {
+    pub(crate) fn reader(&self) -> Result<Box<dyn ReadSeek>, ScanError> {
         Ok(match self {
             ArchiveInput::Path(p) => Box::new(BufReader::new(File::open(p)?)),
             ArchiveInput::Bytes(b, _) => Box::new(Cursor::new(SharedBytes(b.clone()))),
@@ -70,8 +70,15 @@ pub trait Archive: Send {
 
 /// Open an archive, choosing the reader by the lowercase extension of its name.
 pub fn open(input: ArchiveInput) -> Result<Box<dyn Archive>, ScanError> {
+    let ext = stl_core::names::ext(&input.name());
+    open_as(input, &ext)
+}
+
+/// Open an archive as the format of the extension `ext` (`.zip`, `.7z`, `.rar`; lowercase),
+/// whatever its name.
+pub fn open_as(input: ArchiveInput, ext: &str) -> Result<Box<dyn Archive>, ScanError> {
     let name = input.name();
-    match stl_core::names::ext(&name).as_str() {
+    match ext {
         ".zip" => Ok(Box::new(ZipReader::new(&input)?)),
         ".7z" => Ok(Box::new(SevenZReader::new(&input)?)),
         ".rar" => Ok(Box::new(RarReader::new(input)?)),
@@ -87,7 +94,7 @@ pub(crate) fn normalize_path(raw: &str) -> String {
     raw.replace('\\', "/")
 }
 
-trait ReadSeek: Read + Seek + Send {}
+pub(crate) trait ReadSeek: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadSeek for T {}
 
 struct SharedBytes(Arc<Vec<u8>>);
@@ -105,7 +112,7 @@ struct ZipReader {
     index: HashMap<String, usize>,
 }
 
-fn zip_err(e: zip::result::ZipError) -> ScanError {
+pub(crate) fn zip_err(e: zip::result::ZipError) -> ScanError {
     use zip::result::ZipError as Z;
     match e {
         Z::Io(e) => ScanError::Io(e),
@@ -182,7 +189,7 @@ struct SevenZReader {
     reader: sevenz_rust2::ArchiveReader<Box<dyn ReadSeek>>,
 }
 
-fn sevenz_err(e: sevenz_rust2::Error) -> ScanError {
+pub(crate) fn sevenz_err(e: sevenz_rust2::Error) -> ScanError {
     use sevenz_rust2::Error as E;
     match e {
         E::PasswordRequired | E::MaybeBadPassword(_) => ScanError::Encrypted,

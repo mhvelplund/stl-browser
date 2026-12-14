@@ -42,7 +42,7 @@
   const ctx = getContext<InfoContext | undefined>(INFO_CONTEXT);
   /** Folder rows open an info box once the pointer rests; files and locked archives keep the path tooltip. */
   const infoTarget = (h: Hit) => (): HoverTarget | null =>
-    h.openable && ctx ? { view: ctx.view(), path: h.parent, name: h.name, real: h.real, showHidden: ctx.showHidden() } : null;
+    h.openable && ctx ? { path: h.parent, name: h.name, real: h.real, showHidden: ctx.showHidden() } : null;
 
   let pressed: Press = null;
   let el: HTMLUListElement | undefined = $state();

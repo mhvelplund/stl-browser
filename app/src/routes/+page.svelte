@@ -4,8 +4,10 @@
   import { SvelteMap } from "svelte/reactivity";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import * as api from "#lib/api.ts";
-  import type { Duplicates, ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, UpdateInfo, View } from "#lib/api.ts";
+  import type { DeletePlan, Duplicates, ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, UpdateInfo } from "#lib/api.ts";
   import ContextMenu, { type Entry } from "#lib/ContextMenu.svelte";
+  import DeleteDialog from "#lib/DeleteDialog.svelte";
+  import { deleteTargets, isDeleteKey, menuLabel as deleteLabel, resultText as deleteResult } from "#lib/delete.ts";
   import { dragHint } from "#lib/dragrun.ts";
   import { extractHint } from "#lib/extractrun.ts";
   import { requests, slotKey, slots } from "#lib/carousel.ts";
@@ -29,7 +31,6 @@
   import UpdateDialog from "#lib/UpdateDialog.svelte";
   import { UPDATE_CHECK_DELAY } from "#lib/update.ts";
 
-  let view = $state<View>("models");
   let nav = $state<Nav>(start());
   let listing = $state<Listing | null>(null);
   /** The selected tiles of the listing, by name. */
@@ -89,6 +90,8 @@
   let dupesSeq = 0;
   /** A newer release found by the startup check, until the dialog is closed. */
   let update = $state<UpdateInfo | null>(null);
+  /** The delete waiting for its confirmation. */
+  let deleting = $state<{ plan: DeletePlan; targets: Target[] } | null>(null);
 
   function readAsList(): boolean {
     try {
@@ -119,7 +122,7 @@
   });
 
   // what the tiles and rows need to ask for a folder's info box (read when the box opens)
-  setContext<InfoContext>(INFO_CONTEXT, { view: () => view, showHidden: () => showHidden, listPath: () => listing?.path ?? nav.path });
+  setContext<InfoContext>(INFO_CONTEXT, { showHidden: () => showHidden, listPath: () => listing?.path ?? nav.path });
 
   /** Flip Show hidden: what is listed or found changes, so reload both, keeping what is still there selected. */
   function toggleShowHidden() {
@@ -192,7 +195,7 @@
   async function load(next: Nav, scrollTo = 0, keepSelection = false, show: string | null = null) {
     const my = ++seq;
     try {
-      const l = await api.listFolder(view, next.path, showHidden);
+      const l = await api.listFolder(next.path, showHidden);
       if (my !== seq) return;
       nav = settle(next, l.path);
       reveal = show;
@@ -278,7 +281,7 @@
     }
     searchTimer = setTimeout(async () => {
       try {
-        const f = await api.search(view, scope, query, mode, caseSensitive, showHidden);
+        const f = await api.search(scope, query, mode, caseSensitive, showHidden);
         if (my !== searchSeq) return;
         found = f;
         scope = f.path;
@@ -346,7 +349,7 @@
     launching = item.name;
     notice = `Opening ${item.name}…`;
     try {
-      await api.openFile(view, path, item.name);
+      await api.openFile(path, item.name);
       notice = `Opened ${item.name}`;
     } catch (e) {
       notice = `Could not open ${item.name}: ${e}`;
@@ -358,7 +361,7 @@
   /** Show the item in the OS file manager; failures land in the notice. */
   async function revealInManager(name: string, path: string[]) {
     try {
-      await api.reveal(view, path, name);
+      await api.reveal(path, name);
     } catch (e) {
       notice = `Could not reveal: ${e}`;
     }
@@ -385,23 +388,6 @@
     const b = goBack(nav);
     if (b) load(b.nav, b.scroll);
   }
-  /** Switch views, landing on the folder that matches this one. */
-  let switching = 0;
-  async function switchView(v: View) {
-    const my = ++switching;
-    if (v === view) return; // also drops a switch still waiting for `locate`
-    leaveSearch();
-    let path: string[] = [];
-    try {
-      path = await api.locate(view, nav.path, v);
-    } catch {
-      // the library root
-    }
-    if (my !== switching) return;
-    view = v;
-    load({ path, back: [] });
-  }
-
   const apply = (e: RunEvent) => (run = step(run, e));
 
   /** Start a run: the hint is set before the call, because `index-done` may beat its reply. */
@@ -432,7 +418,7 @@
   /** Rescan the folder at `path` (everything at the library root). */
   function rescanAt(path: string[]) {
     const hint = path.length ? `Rescanning ${path.at(-1)}…` : "Rescanning all folders…";
-    return startRun(hint, () => api.rescan(view, path));
+    return startRun(hint, () => api.rescan(path));
   }
   const rescan = () => rescanAt(nav.path);
 
@@ -492,7 +478,7 @@
   async function dragTargets(targets: Target[]) {
     if (!targets.length) return;
     try {
-      const info = await api.beginDrag(view, targets, showHidden);
+      const info = await api.beginDrag(targets, showHidden);
       const left = dragHint(info);
       if (left) notice = left;
     } catch (e) {
@@ -513,7 +499,7 @@
     if (typeof dest !== "string") return;
     try {
       extracting = { index: 0, total: 0, name: label };
-      await api.extractTo(view, targets, dest, showHidden);
+      await api.extractTo(targets, dest, showHidden);
     } catch (e) {
       extracting = null;
       notice = `Could not extract: ${e}`;
@@ -525,13 +511,49 @@
     const targets = exportTargets();
     if (!targets.length) return;
     try {
-      const r = await api.editTags(view, targets, op, "hidden", "hidden");
+      const r = await api.editTags(targets, op, "hidden", "hidden");
       const what = op === "fill" ? "Hid" : "Unhid";
       notice = `${what} ${r.changed} item${r.changed === 1 ? "" : "s"}${r.skipped ? ` · ${r.skipped} can't be hidden` : ""}`;
     } catch (e) {
       notice = `Could not ${op === "fill" ? "hide" : "unhide"}: ${e}`;
     }
     tagsChanged();
+  }
+
+  /** The selected tiles (or hits) to delete: locked archives too. */
+  function selectedDeleteTargets(): Target[] {
+    return showingResults ? deleteTargets(selectedHits, (h) => h.parent) : deleteTargets(selectedItems, () => nav.path);
+  }
+
+  /** Ask what deleting `targets` would do and show the confirmation; a refusal lands in the notice. */
+  async function askDelete(targets: Target[]) {
+    if (!targets.length) return;
+    if (busy || extracting) {
+      notice = `Could not delete: ${busy ? "the index is being updated" : "an extraction is running"}; try again when it is done`;
+      return;
+    }
+    try {
+      deleting = { plan: await api.deletePlan(targets), targets };
+    } catch (e) {
+      notice = `Could not delete: ${e}`;
+    }
+  }
+
+  /** Delete what was confirmed; the rescan that follows refreshes the listing and the results. */
+  async function confirmDelete() {
+    if (!deleting) return;
+    const { targets } = deleting;
+    deleting = null;
+    apply({ type: "start", hint: "Deleting…" });
+    notice = "Deleting…";
+    try {
+      const d = await api.deleteItems(targets);
+      apply({ type: "accepted" });
+      notice = deleteResult(d);
+    } catch (e) {
+      run = { ...run, busy: false };
+      notice = `Could not delete: ${e}`;
+    }
   }
 
   /** The right-click menu of a tile, or of a search hit (which offers Open, Extract, Reveal and Hide).
@@ -547,15 +569,21 @@
       const many: Entry[] = [{ label: "Extract to…", action: () => extract(targets) }];
       const h = hideEntry(showingResults ? selectedHits : selectedItems);
       if (h) many.push({ label: h.label, action: () => setHidden(h.op) });
-      menu = targets.length ? { x, y, entries: many } : null;
+      const doomed = selectedDeleteTargets();
+      if (!busy && !extracting) many.push({ label: deleteLabel(doomed.length), action: () => askDelete(doomed) });
+      if (!targets.length) many.splice(0, 1); // all locked: nothing to extract
+      menu = many.length ? { x, y, entries: many } : null;
       return;
     }
     if (item.kind !== "locked") entries.push({ label: "Open", action: () => (hit ? launchHit(hit) : openItem(item as Item)) });
     if (item.kind !== "locked") entries.push({ label: "Extract to…", action: () => extract(targets) });
     entries.push({ label: revealLabel, action: () => revealInManager(item.name, hit ? hit.parent : nav.path) });
     const h = hideEntry([item]);
+    const doomed = selectedDeleteTargets();
+    const del: Entry | null = !busy && !extracting ? { label: deleteLabel(1), action: () => askDelete(doomed) } : null;
     if (hit) {
       if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
+      if (del) entries.push(del);
       menu = entries.length ? { x, y, entries } : null;
       return;
     }
@@ -565,6 +593,7 @@
       entries.push({ label: "Use as folder thumbnail", action: () => useAsFolderThumb(tile) });
     }
     if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
+    if (del) entries.push(del);
     menu = entries.length ? { x, y, entries } : null;
   }
 
@@ -590,6 +619,10 @@
     } else if (e.key === "Escape") {
       if (dupesOpen && !selectedCount) closeDupes();
       else clearSelection();
+    } else if (isDeleteKey(e)) {
+      if (!selectedCount) return;
+      e.preventDefault();
+      askDelete(selectedDeleteTargets());
     } else if ((e.key === "Backspace" && !e.altKey) || (e.altKey && e.key === "ArrowUp")) {
       e.preventDefault();
       goUp();
@@ -684,12 +717,10 @@
 <div class="app">
   <Toolbar
     {nav}
-    {view}
     {busy}
     onBack={back}
     onUp={goUp}
     onCrumb={crumb}
-    onView={switchView}
     onAdd={addFolder}
     onRescan={rescan}
     {showHidden}
@@ -697,7 +728,6 @@
     {searching}
     onSearch={() => (searching ? closeSearch() : openSearch())}
     dupes={dupesOpen}
-    dupesOff={view !== "files"}
     onDupes={() => (dupesOpen ? closeDupes() : openDupes())}
     {tagsOpen}
     onTags={() => (tagsOpen = !tagsOpen)}
@@ -708,7 +738,6 @@
       bind:mode
       bind:caseSensitive
       bind:asList
-      showCase={view === "files"}
       {scope}
       error={searchError}
       note={found?.truncated ? "showing first 1000" : ""}
@@ -724,7 +753,6 @@
           <DupeTiles
             hits={resultHits}
             headers={headers}
-            {view}
             {scope}
             selected={hitSel.ids}
             onSelect={selectHit}
@@ -767,7 +795,6 @@
         {#if found?.hits.length && !asList}
           <TileGrid
             items={found.hits}
-            {view}
             idOf={hitId}
             selected={hitSel.ids}
             scroll={0}
@@ -815,12 +842,11 @@
       {:else if listing}
         <div class="title" title={listing.real.join("\n")}>
           <h1>{listing.name || "Library"}</h1>
-          <span>{folderSummary(listing, view)}</span>
+          <span>{folderSummary(listing)}</span>
         </div>
         {#if listing.items.length}
           <TileGrid
             items={listing.items}
-            {view}
             selected={sel.ids}
             scroll={restore}
             {reveal}
@@ -851,7 +877,6 @@
     {#if tagsOpen}
       <aside aria-label="Tags">
         <TagPanel
-          {view}
           path={tagTarget.path}
           name={tagTarget.name}
           title={tagTitle}
@@ -877,6 +902,9 @@
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => (menu = null)} />
 {/if}
 <InfoBox />
+{#if deleting}
+  <DeleteDialog plan={deleting.plan} onCancel={() => (deleting = null)} onDelete={confirmDelete} />
+{/if}
 {#if update}
   <UpdateDialog
     info={update}

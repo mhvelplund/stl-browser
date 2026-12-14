@@ -10,7 +10,7 @@ use stl_core::vtree::hide::hide_state;
 use stl_core::vtree::tags::{Tag, TagKind, UserTags, check_writable, normalize};
 use stl_index::{scanstore, tagstore};
 
-use crate::browse::{self, Duplicates, FolderInfoView, Found, Listing, NodeTags, SearchMode, TagView, Target, View};
+use crate::browse::{self, Duplicates, FolderInfoView, Found, Listing, NodeTags, SearchMode, TagView, Target};
 use crate::indexer::{self, BUSY};
 use crate::state::{AppState, IndexGuard};
 use crate::thumbs::ThumbReady;
@@ -60,12 +60,12 @@ pub fn app_info(state: tauri::State<'_, AppState>) -> Result<AppInfo, String> {
     app_info_impl(&state)
 }
 
-pub fn list_folder_impl(state: &AppState, view: View, path: Vec<String>, show_hidden: bool) -> Result<Listing, String> {
+pub fn list_folder_impl(state: &AppState, path: Vec<String>, show_hidden: bool) -> Result<Listing, String> {
     let views = state.views()?;
     let selected = selected_thumbs(state)?;
     let user = user_tags(state)?;
-    let hide = state.hide(&views, view, &user, show_hidden);
-    Ok(browse::list(&views, view, &path, &selected, &user, &state.shown, &hide))
+    let hide = state.hide(&views, &user, show_hidden);
+    Ok(browse::list(&views, &path, &selected, &user, &state.shown, &hide))
 }
 
 /// Every user-set tag (the Hidden flag of hidden items included) and every hidden generated tag.
@@ -121,40 +121,27 @@ pub fn select_thumb(state: tauri::State<'_, AppState>, node_key: String, image_k
 /// that still exists, and says so in `Listing::path`. Hidden items are left out unless
 /// `show_hidden`; a hidden folder along the path counts as missing then.
 #[tauri::command(async)]
-pub fn list_folder(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, show_hidden: bool) -> Result<Listing, String> {
-    list_folder_impl(&state, view, path, show_hidden)
+pub fn list_folder(state: tauri::State<'_, AppState>, path: Vec<String>, show_hidden: bool) -> Result<Listing, String> {
+    list_folder_impl(&state, path, show_hidden)
 }
 
-pub fn folder_info_impl(state: &AppState, view: View, path: Vec<String>, name: String, show_hidden: bool) -> Result<FolderInfoView, String> {
+pub fn folder_info_impl(state: &AppState, path: Vec<String>, name: String, show_hidden: bool) -> Result<FolderInfoView, String> {
     let views = state.views()?;
     let user = user_tags(state)?;
-    let hide = state.hide(&views, view, &user, show_hidden);
-    browse::folder_info(&views, view, &path, &name, &user, &hide)
+    let hide = state.hide(&views, &user, show_hidden);
+    browse::folder_info(&views, &path, &name, &user, &hide)
 }
 
 /// What the folder `name` listed at `path` holds (`name == ""` is the folder at `path`): its mesh
 /// files, their size and the tags on them. Hidden items are left out unless `show_hidden`. Walks
 /// the subtree, so the UI asks only once the pointer has rested on a tile.
 #[tauri::command(async)]
-pub fn folder_info(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, show_hidden: bool) -> Result<FolderInfoView, String> {
-    folder_info_impl(&state, view, path, name, show_hidden)
-}
-
-pub fn locate_impl(state: &AppState, from: View, path: &[String], to: View) -> Result<Vec<String>, String> {
-    let views = state.views()?;
-    Ok(stl_core::vtree::locate::locate(&views.get(from).tree, path, &views.get(to).tree))
-}
-
-/// The folder of view `to` that matches the folder at `path` of view `from` (switching views
-/// keeps the user's place).
-#[tauri::command(async)]
-pub fn locate(state: tauri::State<'_, AppState>, from: View, path: Vec<String>, to: View) -> Result<Vec<String>, String> {
-    locate_impl(&state, from, &path, to)
+pub fn folder_info(state: tauri::State<'_, AppState>, path: Vec<String>, name: String, show_hidden: bool) -> Result<FolderInfoView, String> {
+    folder_info_impl(&state, path, name, show_hidden)
 }
 
 pub fn search_impl(
     state: &AppState,
-    view: View,
     path: Vec<String>,
     query: String,
     mode: SearchMode,
@@ -164,9 +151,9 @@ pub fn search_impl(
     let views = state.views()?;
     let selected = selected_thumbs(state)?;
     let user = user_tags(state)?;
-    let hide = state.hide(&views, view, &user, show_hidden);
+    let hide = state.hide(&views, &user, show_hidden);
     let q = browse::Query { text: &query, mode, case_sensitive };
-    browse::search(&views, view, &path, &q, &selected, &user, &state.shown, &hide)
+    browse::search(&views, &path, &q, &selected, &user, &state.shown, &hide)
 }
 
 /// The folders and files below `path` whose names match `query` (at most `SEARCH_LIMIT`).
@@ -174,14 +161,13 @@ pub fn search_impl(
 #[tauri::command(async)]
 pub fn search(
     state: tauri::State<'_, AppState>,
-    view: View,
     path: Vec<String>,
     query: String,
     mode: SearchMode,
     case_sensitive: bool,
     show_hidden: bool,
 ) -> Result<Found, String> {
-    search_impl(&state, view, path, query, mode, case_sensitive, show_hidden)
+    search_impl(&state, path, query, mode, case_sensitive, show_hidden)
 }
 
 pub fn find_duplicates_impl(state: &AppState, path: Vec<String>, show_hidden: bool) -> Result<Duplicates, String> {
@@ -189,36 +175,36 @@ pub fn find_duplicates_impl(state: &AppState, path: Vec<String>, show_hidden: bo
     let dupes = state.dupes(&views)?;
     let selected = selected_thumbs(state)?;
     let user = user_tags(state)?;
-    let hide = state.hide(&views, View::Files, &user, show_hidden);
+    let hide = state.hide(&views, &user, show_hidden);
     Ok(browse::find_duplicates(&views, &dupes, &path, &selected, &user, &state.shown, &hide, browse::SEARCH_LIMIT))
 }
 
 /// The archives below `path` that have a copy with the same content (members' sizes and CRCs,
-/// whatever the names) also below `path`, grouped per content, Files view. Hidden items are left
+/// whatever the names) also below `path`, grouped per content. Hidden items are left
 /// out unless `show_hidden`.
 #[tauri::command(async)]
 pub fn find_duplicates(state: tauri::State<'_, AppState>, path: Vec<String>, show_hidden: bool) -> Result<Duplicates, String> {
     find_duplicates_impl(&state, path, show_hidden)
 }
 
-pub fn node_tags_impl(state: &AppState, view: View, path: Vec<String>, name: String) -> Result<NodeTags, String> {
+pub fn node_tags_impl(state: &AppState, path: Vec<String>, name: String) -> Result<NodeTags, String> {
     let views = state.views()?;
     let user = user_tags(state)?;
-    browse::node_tags(&views, view, &path, &name, &user)
+    browse::node_tags(&views, &path, &name, &user)
 }
 
 /// A node's own, inherited (from its folders) and hidden tags.
 #[tauri::command(async)]
-pub fn node_tags(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String) -> Result<NodeTags, String> {
-    node_tags_impl(&state, view, path, name)
+pub fn node_tags(state: tauri::State<'_, AppState>, path: Vec<String>, name: String) -> Result<NodeTags, String> {
+    node_tags_impl(&state, path, name)
 }
 
 /// The tag keys of the node at `(path, name)` (one per real path), and the parsed kind. A node
 /// that shares its folder with its owner is refused.
-fn tag_target(state: &AppState, view: View, path: &[String], name: &str, kind: &str) -> Result<(Vec<String>, TagKind), String> {
+fn tag_target(state: &AppState, path: &[String], name: &str, kind: &str) -> Result<(Vec<String>, TagKind), String> {
     let views = state.views()?;
-    let at = browse::locate_node(&views, view, path, name)?;
-    let t = &views.get(view).tree;
+    let at = browse::locate_node(&views, path, name)?;
+    let t = &views.files.tree;
     let keys = t.nodes[at.id].info.tag_keys.clone();
     if keys.is_empty() {
         let shown = if name.is_empty() { path.last().map_or("the library", String::as_str) } else { name };
@@ -231,48 +217,48 @@ fn tag_target(state: &AppState, view: View, path: &[String], name: &str, kind: &
 
 type Write = fn(&rusqlite::Connection, &[String], TagKind, &str) -> Result<(), stl_index::scanstore::IndexError>;
 
-fn write_tag(state: &AppState, view: View, path: Vec<String>, name: String, kind: String, tag: String, write: Write) -> Result<(), String> {
-    let (keys, kind) = tag_target(state, view, &path, &name, &kind)?;
+fn write_tag(state: &AppState, path: Vec<String>, name: String, kind: String, tag: String, write: Write) -> Result<(), String> {
+    let (keys, kind) = tag_target(state, &path, &name, &kind)?;
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     write(&conn, &keys, kind, &tag).map_err(|e| e.to_string())
 }
 
-pub fn add_tag_impl(state: &AppState, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    write_tag(state, view, path, name, kind, tag, tagstore::add)
+pub fn add_tag_impl(state: &AppState, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    write_tag(state, path, name, kind, tag, tagstore::add)
 }
 
-pub fn remove_tag_impl(state: &AppState, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    write_tag(state, view, path, name, kind, tag, tagstore::remove)
+pub fn remove_tag_impl(state: &AppState, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    write_tag(state, path, name, kind, tag, tagstore::remove)
 }
 
-pub fn hide_tag_impl(state: &AppState, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    write_tag(state, view, path, name, kind, tag, tagstore::hide)
+pub fn hide_tag_impl(state: &AppState, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    write_tag(state, path, name, kind, tag, tagstore::hide)
 }
 
-pub fn unhide_tag_impl(state: &AppState, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    write_tag(state, view, path, name, kind, tag, tagstore::unhide)
+pub fn unhide_tag_impl(state: &AppState, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    write_tag(state, path, name, kind, tag, tagstore::unhide)
 }
 
 /// Tag a node with a user value (a support or creator value replaces the old one of its kind).
 #[tauri::command(async)]
-pub fn add_tag(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    add_tag_impl(&state, view, path, name, kind, tag)
+pub fn add_tag(state: tauri::State<'_, AppState>, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    add_tag_impl(&state, path, name, kind, tag)
 }
 
 #[tauri::command(async)]
-pub fn remove_tag(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    remove_tag_impl(&state, view, path, name, kind, tag)
+pub fn remove_tag(state: tauri::State<'_, AppState>, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    remove_tag_impl(&state, path, name, kind, tag)
 }
 
 /// Hide a generated tag on a node.
 #[tauri::command(async)]
-pub fn hide_tag(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    hide_tag_impl(&state, view, path, name, kind, tag)
+pub fn hide_tag(state: tauri::State<'_, AppState>, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    hide_tag_impl(&state, path, name, kind, tag)
 }
 
 #[tauri::command(async)]
-pub fn unhide_tag(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
-    unhide_tag_impl(&state, view, path, name, kind, tag)
+pub fn unhide_tag(state: tauri::State<'_, AppState>, path: Vec<String>, name: String, kind: String, tag: String) -> Result<(), String> {
+    unhide_tag_impl(&state, path, name, kind, tag)
 }
 
 /// One target's tags for the multi-item tag panel.
@@ -324,10 +310,10 @@ struct Facts {
     hide: Option<&'static str>,
 }
 
-fn target_facts(state: &AppState, view: View, targets: &[Target], user: &UserTags) -> Result<Vec<Facts>, String> {
+fn target_facts(state: &AppState, targets: &[Target], user: &UserTags) -> Result<Vec<Facts>, String> {
     let views = state.views()?;
-    let t = &views.get(view).tree;
-    let at = targets.iter().map(|g| browse::locate_node(&views, view, &g.path, &g.name)).collect::<Result<Vec<_>, _>>()?;
+    let t = &views.files.tree;
+    let at = targets.iter().map(|g| browse::locate_node(&views, &g.path, &g.name)).collect::<Result<Vec<_>, _>>()?;
     let ids: Vec<NodeId> = at.iter().map(|a| a.id).collect();
     let items = user.hidden_items();
     Ok(at
@@ -350,10 +336,10 @@ fn target_facts(state: &AppState, view: View, targets: &[Target], user: &UserTag
         .collect())
 }
 
-pub fn nodes_tags_impl(state: &AppState, view: View, targets: Vec<Target>) -> Result<Vec<TargetTags>, String> {
+pub fn nodes_tags_impl(state: &AppState, targets: Vec<Target>) -> Result<Vec<TargetTags>, String> {
     let user = user_tags(state)?;
     let views = |tags: &[Tag]| tags.iter().map(TagView::from).collect();
-    Ok(target_facts(state, view, &targets, &user)?
+    Ok(target_facts(state, &targets, &user)?
         .into_iter()
         .map(|f| TargetTags {
             own: views(&f.own),
@@ -367,18 +353,18 @@ pub fn nodes_tags_impl(state: &AppState, view: View, targets: Vec<Target>) -> Re
 
 /// Each target's own and hidden tags, in `targets` order.
 #[tauri::command(async)]
-pub fn nodes_tags(state: tauri::State<'_, AppState>, view: View, targets: Vec<Target>) -> Result<Vec<TargetTags>, String> {
-    nodes_tags_impl(&state, view, targets)
+pub fn nodes_tags(state: tauri::State<'_, AppState>, targets: Vec<Target>) -> Result<Vec<TargetTags>, String> {
+    nodes_tags_impl(&state, targets)
 }
 
-pub fn edit_tags_impl(state: &AppState, view: View, targets: Vec<Target>, op: EditOp, kind: String, tag: String) -> Result<EditResult, String> {
+pub fn edit_tags_impl(state: &AppState, targets: Vec<Target>, op: EditOp, kind: String, tag: String) -> Result<EditResult, String> {
     let kind = TagKind::parse(&kind).ok_or_else(|| format!("unknown tag kind {kind}"))?;
     let name = normalize(&tag).ok_or("a tag name can't be empty")?;
     if op != EditOp::Remove && !kind.settable() {
         return Err(format!("{} tags can't be set", kind.as_str()));
     }
     let user = user_tags(state)?;
-    let facts = target_facts(state, view, &targets, &user)?;
+    let facts = target_facts(state, &targets, &user)?;
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let mut out = EditResult::default();
     let is = |t: &Tag| t.kind == kind && t.name == name;
@@ -443,11 +429,11 @@ pub fn edit_tags_impl(state: &AppState, view: View, targets: Vec<Target>, op: Ed
 
 /// Add, remove or fill one tag over many targets; shadowed targets are skipped.
 #[tauri::command(async)]
-pub fn edit_tags(state: tauri::State<'_, AppState>, view: View, targets: Vec<Target>, op: EditOp, kind: String, tag: String) -> Result<EditResult, String> {
-    edit_tags_impl(&state, view, targets, op, kind, tag)
+pub fn edit_tags(state: tauri::State<'_, AppState>, targets: Vec<Target>, op: EditOp, kind: String, tag: String) -> Result<EditResult, String> {
+    edit_tags_impl(&state, targets, op, kind, tag)
 }
 
-/// The user-set tags in use plus every generated tag in the Models tree, sorted by (kind, name).
+/// The user-set tags in use plus every generated tag the resolver found, sorted by (kind, name).
 /// Flags such as Supported are left out: they are searched with their own prefix.
 pub fn all_tags_impl(state: &AppState) -> Result<Vec<TagView>, String> {
     let views = state.views()?;
@@ -520,12 +506,12 @@ pub fn status(state: tauri::State<'_, AppState>) -> Result<Status, String> {
     status_impl(&state)
 }
 
-/// Scan the folder at `path` of `view` (every root at the library root) and resolve what
+/// Scan the folder at `path` (every root at the library root) and resolve what
 /// changed, in the background (`index-progress`, `index-done`).
 #[tauri::command(async)]
-pub fn rescan(app: tauri::AppHandle, state: tauri::State<'_, AppState>, view: View, path: Vec<String>) -> Result<(), String> {
+pub fn rescan(app: tauri::AppHandle, state: tauri::State<'_, AppState>, path: Vec<String>) -> Result<(), String> {
     // everything, even when the views can't be built: a full rescan is the way to recover
-    let scope = if path.is_empty() { None } else { browse::scope(&*state.views()?, view, &path)? };
+    let scope = if path.is_empty() { None } else { browse::scope(&*state.views()?, &path)? };
     indexer::start_index(app, scope)
 }
 
@@ -590,16 +576,7 @@ mod tests {
         let s = status_impl(&state).unwrap();
         assert!(s.roots[0].missing);
         // still browsable from the index
-        assert_eq!(list_folder_impl(&state, View::Models, vec![], false).unwrap().items.len(), 1);
-    }
-
-    #[test]
-    fn locate_maps_between_views() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = crate::testutil::library(dir.path());
-        let segs = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(locate_impl(&state, View::Models, &segs(&["vol", "coll", "orc"]), View::Files).unwrap(), ["vol", "coll", "orc"]);
-        assert_eq!(locate_impl(&state, View::Files, &segs(&["vol", "coll"]), View::Models).unwrap(), ["vol", "coll"]);
+        assert_eq!(list_folder_impl(&state, vec![], false).unwrap().items.len(), 1);
     }
 
     #[test]

@@ -71,32 +71,30 @@ open problems.
   browsing keeps working. Only one run at a time: `try_begin_index` hands out a guard that clears the busy flag on drop,
   and a second request is refused. Events: `index-progress { index, total, name }` per source, and exactly one
   `index-done` (stats, `cancelled`, warnings or error). A panic in a run is caught and reported. The worker rebuilds
-  both view trees and swaps them in before it sends `index-done`.
+  the Files tree (and the generated tags) and swaps it in before it sends `index-done`.
 
-## Views
+## The Files view
 
-Both trees are built in memory from the DB (`views.rs` loads rows, `stl-core::vtree` builds them) and cached in
-`AppState` with per-node counts. The index worker rebuilds them after every run. Layout and naming rules are in
-[`virtual-tree.md`](virtual-tree.md). `stlx tree models|files [<path>] [--depth N] [--real]` prints either view.
+The app has one view, the Files view: the real disk and archive layout, where archives open like folders. It opens on
+Library. The tree is built in memory from the DB (`views.rs` loads rows, `stl-core::vtree` builds it) and cached in
+`AppState` with per-node counts. The index worker rebuilds it after every run. The resolver's model tree is built
+alongside, only to copy its generated tags onto the Files nodes (see [Generated tags](#generated-tags-vtreetagsrs-vtreemodelsrs-viewsrs)),
+and then dropped. Layout and naming rules are in [`virtual-tree.md`](virtual-tree.md).
+`stlx tree [<path>] [--depth N] [--real]` prints the Files tree.
 
-- **`list_folder(view, path)`** takes the path as name segments (a name may contain `/`) and lists the deepest folder
+- **`list_folder(path)`** takes the path as name segments (a name may contain `/`) and lists the deepest folder
   that still exists. A path that ends on a file lists that file's folder. The returned `path` says where it ended up,
   so the UI follows when a folder vanished in a rescan.
-- **Counts** (`vtree::counts`): `models` counts Model nodes, `files` counts `model`/`scene` files, `images` counts
-  images. Inner-root volumes share nodes, so the tree is a DAG: walks are iterative and memoised. Folder counts are not
+- **Counts** (`vtree::counts`): `files` counts `model`/`scene` files, `images` counts images. Inner-root volumes share nodes, so the tree is a DAG: walks are iterative and memoised. Folder counts are not
   filtered by `shown_extensions`.
 - **Shown file endings** (`stl_core::vtree::filter::Shown`): only the endings in `~/.stl-browser/config.yaml`
-  (`shown_extensions`) show, in both views, in search and in exports. Folders, archives and locked archives always
+  (`shown_extensions`) show, in listings, in search and in exports. Folders, archives and locked archives always
   show, and so does an inner archive that wasn't expanded (a file node named `x.zip`). Defaults when the key is
   missing: `stl obj 3mf fbx blend dae`, `lys lyt chitubox ctb photon sl1`, `jpg jpeg png gif webp bmp`,
   `pdf txt md html htm`. The file is read once at startup. A missing file is written as a commented template, and one
   that doesn't parse is ignored (defaults apply, and the status bar says why). `browse::visible` applies the filter.
   `mtl` is hidden by default, so an exported OBJ loses its materials unless `mtl` is added. Folders that hold only
   hidden files still show, as empty folders.
-- **Switching views** keeps your place (`vtree/locate.rs`, the `locate` command). It goes to the deepest non-file node
-  of the other view whose real path contains this one (component prefix, ignoring case, split on `\`, `/` and `!`). If
-  there is none, it goes to the shallowest node below it. If there is still none, it retries with the parent folder, up
-  to Library.
 
 ## Thumbnails and the carousel
 
@@ -172,28 +170,27 @@ Each `Item` carries `composite` (0–4 cells, empty = no composite slot), `pics`
 - **Scene previews count as meshes** when a folder collects pictures: they fill its carousel and composite only when it
   has no images.
 - **A folder-like node** collects up to 11 images (`MAX_IMAGES`) and then up to 6 meshes (`MAX_MESHES`), depth-first in
-  tree order, deduplicated by entry. The hero goes first if it lives outside the folder. A saved choice that is a deeper
-  picture not among them is put first.
+  tree order, deduplicated by entry. A saved choice that is a deeper picture not among them is put first.
 - **A folder's chosen picture stands in for that folder:** when the walk reaches a descendant folder with a saved
   choice that resolves to a picture below it, it takes just that picture and doesn't go in. A `composite` choice or a
   stale one doesn't stand in.
 - **The composite** holds each folder-like child's shown picture (its chosen or default slot; the first pic if that is
   a composite), up to 4. It is filled up from the node's own images, and from its meshes only when it has no images. It
   needs at least 2 cells.
-- **Default slot:** the hero (the model's hero, or a group's poster, via `hero_key`), else slot 0.
-- **Saved choices** (`select_thumb(node_key, image_key)`, the `selected_thumb` table, keyed by `m:`/`f:` node keys,
+- **Default slot:** slot 0.
+- **Saved choices** (`select_thumb(node_key, image_key)`, the `selected_thumb` table, keyed by `f:` node keys,
   with `image_key` = an entry key, `<entry key>#<n>` or `composite`) are honoured only while they still exist.
 - Right-click → **Use as folder thumbnail** on an image or mesh tile saves it for the open folder (`Listing.key`).
 
 ## Drag-out and Extract to…
 
 - **Export plan** (`stl-core::vtree::export`): the folders and files a drag writes, depth-first in tree order, each
-  folder before its contents. Paths mirror the current view: lowercase names, the `_N` clash names, only shown files.
-  The Models view includes `docs`. Locked items and files without an entry are left out and counted as skipped.
+  folder before its contents. Paths mirror the listings: lowercase names, the `_N` clash names, only shown files.
+  Locked items and files without an entry are left out and counted as skipped.
 - **Windows-safe names** (`safe_name`): `< > : " / \ | ? *` and control characters become `_`, trailing dots and spaces
   are dropped, empty becomes `_`, device names (`con`, `com1.stl`…) get a leading `_`, and names that clash after this
   get `_2`, `_3`.
-- **Targets:** `begin_drag(view, targets)` and `extract_to(view, targets, dest)` take `Target { path, name }` (`name ==
+- **Targets:** `begin_drag(targets)` and `extract_to(targets, dest)` take `Target { path, name }` (`name ==
   ""` = the folder at `path`), so search hits from many folders go together. `nodes_for` drops a target that lies
   inside another target, and clashing top-level names get the plan's postfix.
 - **Hidden items** below the targets are left out unless Show hidden is on (`export_plan_hiding`; see
@@ -320,22 +317,97 @@ targets; the text comes from `reveal_menu_label`, not the user agent) opens the 
 the item, with the item selected (`reveal.rs`, command `reveal`).
 
 - **Which items:** one tile or search hit; not offered on a multi-selection. Locked archives are included (the archive
-  is on disk). Models-view nodes (model, group, variant, part, images, docs) use their real path, the common folder of
-  what they hold, like files and folders do. The command looks the node up by view, folder path and name (like
-  `open_file`), so a stale name is an error ("Could not reveal: …" in the status bar). It works during an index run,
-  from the old views.
-- **Several real paths:** a merged folder with several real paths opens one window per real path. Paths that lead to the
+  is on disk). The command looks the node up by folder path and name (like `open_file`), so a stale name is an error
+  ("Could not reveal: …" in the status bar). It works during an index run, from the old tree.
+- **Several real paths:** a merged folder (names that differ only in case) with several real paths opens one window per real path. Paths that lead to the
   same place are opened once (case-insensitive).
-- **Windows:** `reveal_candidates` turns a real path (`D:\x\Pack.rar!Inner/model.zip!folder/body.stl`) into shell
-  paths, deepest first: every `!` and `/` after the disk part becomes `\` (`…\Pack.rar\Inner\model.zip\folder\body.stl`),
-  then cut back one archive level at a time down to the archive on disk. A `!` only counts as an archive boundary after an
-  archive name (as in `disk_part`); a trailing `/` or `!` of a folder is ignored. Each candidate goes through
-  `SHParseDisplayName` and `SHOpenFolderAndSelectItems` (selecting the item in its parent); the first the shell accepts
-  wins. (`tauri_plugin_opener::reveal_item_in_dir` canonicalizes paths, so it can't go inside a zip.) Explorer browses
-  zips; a file or folder inside a zip is revealed in place, a member of an archive nested in a zip falls back to the
-  nested archive selected in its folder. Each window runs on its own thread with COM initialised (apartment-threaded).
+- **Windows:** `reveal_candidates` turns a real path (`D:\x\Pack.zip!Inner/model.zip!folder/body.stl`) into shell
+  paths, deepest first: every `!` and `/` after the disk part becomes `\` (`…\Pack.zip\Inner\model.zip\folder\body.stl`),
+  then cut back one archive level at a time down to the archive on disk. The path only goes inside zips (`.zip`, any
+  case): it ends at the first archive that is not a zip, so `D:\x\Pack.rar!Inner/model.zip!folder/body.stl` reveals
+  `D:\x\Pack.rar` and `D:\x\Pack.zip!~Folder/Kit.rar!a.stl` reveals `…\Pack.zip\~Folder\Kit.rar`, then `…\Pack.zip`.
+  Recent Windows builds parse paths inside RAR and 7z files, but opening one needs an app associated with the archive
+  type, and without one the shell shows a modal "no app associated" error instead of failing, so no fallback would
+  run. A `!` only counts as an archive boundary after an archive name (as in `disk_part`); a trailing `/` or `!` of a
+  folder is ignored. Each candidate goes through `SHParseDisplayName` and `SHOpenFolderAndSelectItems` (selecting the
+  item in its parent); the first the shell accepts wins. (`tauri_plugin_opener::reveal_item_in_dir` canonicalizes
+  paths, so it can't go inside a zip.) A file or folder inside a zip is revealed in place, a member of an archive nested
+  in a zip falls back to the nested archive selected in its folder. Each window runs on its own thread with COM
+  initialised (apartment-threaded).
 - **macOS and other targets:** the file or archive on disk is revealed with `tauri_plugin_opener::reveal_item_in_dir`;
   Finder and other file managers can't browse into archives. One window per distinct file on disk.
+
+## Delete
+
+Right-click → **Delete** (on a tile, a search hit or a duplicate hit), or **Delete N items** on a selection, or the
+**Del** key (Cmd+Backspace on macOS) with one or more items selected, in a listing or in the results, deletes them
+after one confirmation for the whole set (`delete.rs`, commands `delete_plan` and `delete_items`; archive rewriting in
+`stl-scan::rewrite`).
+
+- **Targets** are `Target { path, name }`, as for drag and Extract to…, resolved with `nodes_for` (a target inside
+  another target is dropped), so search and duplicate hits from many folders go together. Locked archives are
+  targets like any other item.
+- **Real paths:** each item's real paths are what is deleted. A merged folder (names that differ only in case) stands
+  for all of its real paths, and all of them go. Real paths are deduplicated, and one inside another is dropped
+  (`delete::dedupe`, also used for the rescan scope): inside means below a `\` or `/`, or below a `!` that follows an
+  archive name, so sibling folders `Grove` and `Grove!extra` are both kept. The part on disk is compared without case (as Windows and macOS do), the paths inside an archive with case (`Orc/` and
+  `orc/` are two folders in a zip).
+- **Split at archive boundaries** (`browse::segments`, shared with Reveal): a real path with no `!` boundary is a file,
+  folder or whole archive on disk. Otherwise it is a member (file, folder, or nested archive) of the archive on disk,
+  with the path inside each nested level.
+- **On disk**, the item goes to the **Recycle Bin** on Windows (`SHFileOperationW` with `FOF_ALLOWUNDO`; where a drive
+  has no recycle bin, `FOF_WANTNUKEWARNING` makes Windows ask before deleting for good) or the **Trash** on macOS
+  (`NSFileManager trashItemAtURL`). Other targets delete for good (`delete::to_bin`).
+- **Inside archives:** ZIP and 7Z, nested ones too. All the members to delete from one archive on disk are grouped
+  into one `Edit` tree, and the archive is rewritten once: each nested level that holds a change is read (in memory up
+  to 256 MiB, else a temp file), rewritten to a temp file and verified, then stored in its parent under its raw name,
+  up to the archive on disk. A folder removes every member below it; member names with `\` match their `/` paths.
+  - ZIP members that stay are copied raw (`raw_copy_file`): no recompression, lossless and fast. The archive comment
+    is kept.
+  - 7Z members that stay are decoded and encoded again (LZMA2, one pass, not solid), so a big 7z takes a while.
+- **Atomic replace** (`rewrite::replace_archive`): the new archive is written to `.<name>.stl-browser-<pid>-<n>.part`
+  in the same folder, flushed to disk and verified (it opens and lists the expected number of files). Only then does
+  the original go to the bin, and the new file is renamed into its place. If building or verifying fails, or the bin
+  refuses, the original is untouched and the temp file is removed (a drop guard removes it on any early return or
+  panic, unless it was renamed into place). Once the original has gone to the bin, the new copy is never removed: the
+  rename is tried 5 times, 200 ms apart (an antivirus or indexer briefly holding the file is the usual cause), and if
+  it still fails the copy is kept and the error gives its full path so it can be renamed by hand ("…: the new copy
+  could not be put in its place (…); it was kept as <temp path>; the original is in the Recycle Bin"). The bin's name
+  comes from the plan (`delete::bin_name`); on targets without a bin, where the original is deleted for good, the
+  error leaves that last part out. A removal that matches no member (the archive changed since it was
+  indexed) is an error, and that archive is left alone.
+- **RAR:** anything whose real path goes *into* a RAR, at any depth, is refused before anything is touched, naming the
+  item and the RAR ("… is inside the RAR archive Pack.rar: files inside RAR archives can't be deleted"). A RAR on
+  disk is deleted whole, and a RAR nested in a zip or 7z is removed as a member of it. Other archive kinds are refused
+  the same way.
+- **Multi-part RAR:** discovery skips the continuation volumes (`.partN.rar`, N ≠ 1), so a split RAR shows as its first
+  volume only. Deleting that one also takes the other volumes beside it with the same name (`names::rar_volume`: any
+  padding, case ignored; `Kit.part01.rar` brings `Kit.part02.rar` and `kit.PART3.rar`, not `Kitten.part02.rar`). They
+  join the item's real paths, so the confirmation names them, and the size, and each goes to the bin as a disk item.
+- **Locked archives** are deleted whole: on disk, or as a member of an unlocked zip or 7z. A member is removed or kept
+  by its name only, so a locked archive is never opened or decrypted.
+- **Library folders** (volumes, the added roots) can't be deleted; the plan is refused. A root inside another root
+  also shows as an ordinary folder of the outer volume (see Overlapping roots), so any path on disk that is a root
+  from the `roots` table, or holds one, is refused too, naming the folder ("… holds <root>, a folder added to the
+  library"). The check (`delete::holds`) ignores case and the separator and stops at a name boundary: `D:\Lib\Coll`
+  holds `D:\Lib\Coll\x` but not `D:\Lib\Collection`.
+- **Plan first:** `delete_plan` resolves the targets, splits the real paths and checks everything (RAR, missing files,
+  volumes and roots) without touching anything. It is what the confirmation shows: the items with their real paths, the total
+  size (files, folders and archives on disk as they are on disk, archive members by their unpacked size), each archive
+  that will be rewritten (every nested level by its real path), the merged folders, and where things go (`bin`).
+  `delete_items` plans again from the current tree, so nothing runs if the plan fails.
+- **Busy:** refused while an index run or an extraction is busy (the menu entry is left out then). `delete_items`
+  claims the index guard (`try_begin_index`) for the whole delete, so no run can start in between.
+- **Errors:** each disk item and each archive succeeds or fails on its own; the rest still go. A panic (in an archive
+  parser, say) is caught per disk item and per archive and becomes "<path>: internal error" for that one only, so the
+  counts stay right.
+  `DeleteDone { items, deleted, total, errors }` counts real paths. The status bar shows "Deleted N items", or
+  "Deleted k of n · <first error>" / "Could not delete: <error>".
+- **Rescan:** under the same guard, a scoped index run (`indexer::start_index_with`) over the folders that held deleted
+  disk items and the rewritten archives (none inside another) follows, so `index-done` refreshes the listing, an open
+  search and the duplicates, and the selection is pruned.
+- **User data is kept:** tags, hidden flags and chosen thumbnails of deleted paths stay (like any vanished path), so
+  restoring from the bin brings them back.
 
 ## Search
 
@@ -349,15 +421,15 @@ the item, with the item selected (`reveal.rs`, command `reveal`).
     hit with no marks.
   - Case-insensitive matching compares per character, so ranges stay aligned. Marks are **char** (Unicode scalar)
     ranges `[start, end)` into the displayed name.
-- **What is matched:** the Files view matches `Node.label` (the disk or archive name with its case), and only there is
-  the Aa (case) toggle shown. Marks are kept only when the lowercase label is a prefix of the shown name, so clash
-  suffixes are fine. The Models view matches the cleaned lowercase `name` and is always case-insensitive.
+- **What is matched:** `Node.label`, the disk or archive name with its case; the Aa (case) toggle makes the match
+  case-sensitive. Marks are kept only when the lowercase label is a prefix of the shown name, so clash suffixes are
+  fine.
 - **Results:** depth-first in tree order, at most 1000 (`SEARCH_LIMIT`, with a "showing first 1000" note). Nodes the
   ending filter doesn't show, and everything below them, are skipped, and so are [hidden items](#hidden-items) unless
   Show hidden is on or the query has a `hidden:` term. Each `Hit` flattens an `Item` (thumbnails, carousel, tags) and adds
   `parent` (full segments) and `marks`, so open, drag and extract work with `(parent, name)`.
 - **UI rules:** queries are debounced 120 ms and stale replies are dropped with a sequence counter. `index-done`
-  re-runs an open search. Navigating (crumb, Up, Back) or switching views closes search first. Double-clicking a
+  re-runs an open search. Navigating (crumb, Up, Back) closes search first. Double-clicking a
   folder hit opens it and closes search, and Back returns. Double-clicking a file hit goes to its folder with the file
   selected and scrolled into view, and right-click → Open still opens it. Hits are tiles by default, and a button
   switches to a compact list (remembered).
@@ -383,12 +455,11 @@ drag, extract, tag and hide actions.
   visible, so an inner copy elsewhere keeps its set.
 - **Data:** no schema change and no hashing of archives. `stl_index::dupes::load` reads `entries` once and groups them
   into archives (an archive's members are the entries whose `chain` is its own plus one); `AppState::dupes` keeps the
-  archives and the groups, built on the first use and valid for the views they were built for, so an index run
-  replaces them with the views.
+  archives and the groups, built on the first use and valid for the Files tree they were built for, so an index run
+  replaces them with the tree.
 - **Scope:** like search, the folder open when the button was pressed and everything below it, never the folder itself,
   with the same fallback to the deepest existing folder (`Duplicates.path`). A set shows when two or more copies are in
-  scope, and only those are listed. The command (`find_duplicates`) always reads the Files view; archives are matched
-  to Files-view nodes by node key (`f:<source path>|<path inside>`), and one archive reached twice through an inner
+  scope, and only those are listed. Archives are matched to Files nodes by node key (`f:<source path>|<path inside>`), and one archive reached twice through an inner
   root counts once.
 - **Hidden items:** with Show hidden off, hidden archives and archives under hidden items neither count nor show, so a
   set needs two visible copies. With Show hidden on all count and hidden copies are dimmed (`Item.hide`).
@@ -396,8 +467,7 @@ drag, extract, tag and hide actions.
   copy), largest first, copies by parent path then name. At most `SEARCH_LIMIT` hits, whole sets only (the first set is
   always listed), with the note "showing first 1000" when sets were left out. Each hit is the archive's own tile
   (`Hit`, no marks) with its parent path, so open, reveal, drag, Extract to…, tags and Hide work with `(parent, name)`.
-- **Models view:** not supported. The button is disabled there; switching views closes the results.
-- **UI rules:** the results close on navigation (crumb, Up, Back) and view switches, re-run on `index-done`, after a
+- **UI rules:** the results close on navigation (crumb, Up, Back), re-run on `index-done`, after a
   tag edit and when Show hidden flips. Double-clicking a hit opens the archive as a folder and closes the results
   (Back returns). It is exclusive with the search bar: opening one closes the other. Esc clears the selection, then
   closes the results.
@@ -407,9 +477,8 @@ drag, extract, tag and hide actions.
 Resting the pointer on a folder-like item shows a box with three sections split by lines: the item's real paths, a
 summary (`N files · X.X MB`) and the tags found on its files. Files and padlock items keep the plain path tooltip.
 
-- **Which items:** every folder-like item (volume, collection, group, model, variant, part, `images`, `docs`, folder,
-  archive) in both views, in listings, search results (tiles and list rows) and duplicate results.
-- **What is counted** (`stl_core::vtree::info`, command `folder_info(view, path, name, show_hidden)`; `name == ""` is the
+- **Which items:** every folder-like item (volume, folder, archive), in listings, search results (tiles and list rows) and duplicate results.
+- **What is counted** (`stl_core::vtree::info`, command `folder_info(path, name, show_hidden)`; `name == ""` is the
   folder at `path`): the mesh files at or below the item, exactly the leaves `Counts.files` counts (`model` and `scene`
   files), so the box's file count equals the tile's `files`. The size is the sum of their `entries.size` (`Info.size`,
   set from the index; a file without a size adds nothing). It is computed on demand by walking the subtree once, not
@@ -433,7 +502,7 @@ summary (`N files · X.X MB`) and the tags found on its files. Files and padlock
   the pointer is over the tile's tag dots (which have their own popover). It never takes the pointer. Until the answer
   arrives the summary reads `…`; if the answer fails (the folder vanished) the paths stay and nothing else shows. It
   opens beside the pointer and flips or slides to stay inside the window.
-- **Answers are cached in the UI** per (view, listing path, name, Show hidden) (`infocache.ts`) and forgotten on
+- **Answers are cached in the UI** per (listing path, name, Show hidden) (`infocache.ts`) and forgotten on
   `index-done` and after any tag or hide edit (`add_tag`, `remove_tag`, `hide_tag`, `unhide_tag`, `edit_tags`). An
   answer that was still on its way at that moment is returned but not kept, and the box drops an answer for an item it
   no longer shows.
@@ -456,24 +525,30 @@ summary (`N files · X.X MB`) and the tags found on its files. Files and padlock
   the tag panel and it is not offered in the tag-kind menu. `tagstore` refuses any other name of the support kind.
 - **Not to be confused with hidden items.** A *hidden tag* is a generated tag the user removed from one item
   (`hidden_tags`, `UserTags::hidden`, `hide_tag`, the panel's "Removed tags"). A *hidden item* is a file, folder or
-  model the user hid with the Hidden flag; see [Hidden items](#hidden-items). The Hidden flag is a tag kind
+  archive the user hid with the Hidden flag; see [Hidden items](#hidden-items). The Hidden flag is a tag kind
   (`TagKind::Hidden`) only for storage: it never counts as an ordinary tag.
 - **A wrong generated tag can be hidden** per item. Hiding `supported` on a variant folder turns the flag off there
   (`supported:yes` skips the folder), but the files inside keep their own generated flag.
 
 ### Generated tags (`vtree/tags.rs`, `vtree/models.rs`, `views.rs`)
 
-- Built with the views into `Info.tags` and never stored.
+The resolver ([`archive-patterns.md`](archive-patterns.md)) runs on every index run and fills the resolved
+tables. Its model tree (`views::models_view`, built by `vtree/models.rs`) is not shown in the app: `build_views` builds
+it only to compute generated tags, copies them onto the Files tree and drops it.
+
+- Built with the Files tree into `Info.tags` and never stored.
 - **Variant folders** get the Supported flag when the atoms of their label (`variant_tags`: split on `+`) include
   `supported`, `lychee` or `chitubox` (the last two are slicer formats, so they imply support). `unsupported` gives
   nothing and wins over the others in the same label. Anything else, such as `finished` or a scale like `32mm`, is
   ignored. **Files** get the same from their `model_files.variant` (printable files only).
-- **Models** get creator and edition from their columns, plus the flag when every variant has it. A model with no
-  variants, or with an unsupported variant, doesn't get it; its supported variant folders and files carry their own.
-  **Groups** get creator and edition from `groups.attrs` JSON.
-- **Files-view nodes** copy tags from Models nodes (`copy_tags`). Leaves match on the same `f:` key. Folders take the
-  tags their matching Models nodes (same tag key) have in common. Only Model, Variant and File nodes, and Group or
-  Collection nodes that have tags, take part.
+- **Models** (in the internal tree) get creator and edition from their columns, plus the flag when every variant has
+  it. A model with no variants, or with an unsupported variant, doesn't get it; its supported variant folders and files
+  carry their own. **Groups** get creator and edition from `groups.attrs` JSON.
+- **Files nodes** copy tags from the model tree's nodes (`copy_tags`). Leaves match on the same `f:` key. Folders take
+  the tags their matching model-tree nodes (same tag key) have in common. Only Model, Variant and File nodes, and Group
+  or Collection nodes that have tags, take part. So a model folder whose one variant is `Supported/` shows the flag on
+  the `supported` folder and its files, not on the model's own folder (the resolver's model node has the variant
+  folder as its real path).
 
 ### Storage and keys (`tagstore.rs`, schema v8)
 
@@ -486,9 +561,10 @@ summary (`N files · X.X MB`) and the tags found on its files. Files and padlock
   hides were dropped. The Hidden flag of hidden items is stored in the same tables: kind `hidden`, name `hidden`.
 - **Names are normalised:** trimmed, lowercased, whitespace runs collapsed (`tags::normalize`). Empty names are refused.
 - **The tag key** is `r:` + the real path, lowercased, with `/` turned into `\` and a trailing `\` trimmed
-  (`tag_key`). Real paths, not `m:`/`f:` keys, so a tag shows in both views and survives adding an outer root. A merged
+  (`tag_key`). Real paths, not `f:` node keys, so a tag survives adding an outer root (which makes an inner-root
+  volume showing the same folder) and means the same thing on both. A merged
   folder is written under each of its real paths and read as the union.
-- **Shadowed nodes** (subfolders whose real paths are all their parent's) delegate user tags to their owner; see "Tag
+- **Shadowed nodes** (subfolders whose real paths are all their parent's; rare in the Files tree) delegate user tags to their owner; see "Tag
   keys" in [`virtual-tree.md`](virtual-tree.md). Edits on a shadowed node are refused ("`<name>` shares its folder with
   `<owner>`; tag `<owner>` instead"), and the panel offers the owner as a button. A write to a node with no real path is
   an error ("can't be tagged").
@@ -499,7 +575,7 @@ summary (`N files · X.X MB`) and the tags found on its files. Files and padlock
   (`UserTags::effective`; the flag has no competing values, so it is on when generated and not hidden, or user-set).
   An item's own tags show as solid dots and pills.
 - **Inherited dots:** an item also shows the tags it inherits from the folders above it, from the tree root down to its
-  parent, in both views and in search results (a hit inherits from all its ancestors, not only from the search scope).
+  parent, in listings and in search results (a hit inherits from all its ancestors, not only from the search scope).
   `Item.tags` is the item's own effective tags *as visible under its ancestors*: generated tags of a kind a folder above
   set by the user are left out (the same override rule as search). `Item.inherited` is what the folders above pass
   down (`Inherited`, which also drops generated tags masked further down), minus the tags the item already has (same
@@ -522,10 +598,10 @@ summary (`N files · X.X MB`) and the tags found on its files. Files and padlock
   user-set creator, generated creators stop matching. The flag is never overridden, it only turns on.
 - **`supported:yes`** passes a node that has the flag or inherits it from an ancestor, like a tag term.
 - **`supported:no`** passes a node when neither it nor any ancestor nor any descendant has the flag, and it holds at
-  least one printable file (a File node of kind model or scene; so it works in both views). So `supported:no` alone
-  lists the topmost folders whose whole content is unsupported: a model with mixed variants isn't a hit but its
-  unsupported variant is, and image folders, docs and folders without printable files never are. The subtree facts are
-  memoised per node for the search (the Models tree is a DAG), and only when a `no` term is present. `yes` and `no`
+  least one printable file (a File node of kind model or scene). So `supported:no` alone lists the topmost folders
+  whose whole content is unsupported: a folder with mixed variants isn't a hit but its unsupported variant folder is,
+  and folders without printable files never are. The subtree facts are memoised per node for the search (inner-root
+  volumes make the tree a DAG), and only when a `no` term is present. `yes` and `no`
   together find nothing.
 - **Topmost match:** a search of only tag and flag terms lists the topmost passing nodes and doesn't descend below a
   hit. With a name term too, a hit must match the name and pass the terms, and the walk descends. Searching inside a
@@ -539,10 +615,11 @@ summary (`N files · X.X MB`) and the tags found on its files. Files and padlock
 
 ### Commands
 
-- One node is addressed as `(view, path, name)`, where `name == ""` means the folder at `path` itself.
+- One node is addressed as `(path, name)`, where `name == ""` means the folder at `path` itself.
 - `node_tags` returns `own`, `inherited` (each ancestor's own effective tags, root down to the parent, with that
   folder's path as `from`) and `hidden`. `add_tag`, `remove_tag`, `hide_tag` and `unhide_tag` take `kind` and `tag`.
-  `all_tags` returns the stored names plus the distinct generated names of the Models tree, without the flag.
+  `all_tags` returns the stored names plus the distinct generated names of the internal model tree
+  (`Views::generated`), without the flag.
 - **Toggling Supported** uses `edit_tags` with kind `support` and tag `supported`: on is `fill` (unhide where hidden,
   else set), off is `remove` (delete the user-set one and hide the generated one). It works on one item or a
   selection.
@@ -552,21 +629,20 @@ summary (`N files · X.X MB`) and the tags found on its files. Files and padlock
 
 ## Hidden items
 
-A file, folder, archive, model or padlock item can be **hidden**. Hiding applies to everything below it, and hidden
+A file, folder, archive or padlock item can be **hidden**. Hiding applies to everything below it, and hidden
 items are left out unless the toolbar's **Show hidden** is on. (Not to be confused with *hidden tags*, the generated
 tags the user removed; see [Tags](#kinds).)
 
 - **Storage:** a user-set flag in `node_tags`: tag kind `hidden`, the one name `hidden` (`TagKind::Hidden`,
   `Flag::Hidden`, `tags::HIDDEN`; `tagstore` refuses any other name, and refuses to "hide a tag" of that kind). It is
-  keyed by tag key (real path), so it holds in both views and survives re-indexing. No schema change.
+  keyed by tag key (real path), so it survives re-indexing. No schema change.
 - **Not an ordinary tag:** `UserTags::effective` leaves it out, so it never appears among an item's tags, in `tag:`
   matching, in `all_tags` or in the panel's pills. `UserTags::hidden_items()` gives the set of hidden keys
   (`vtree/hide.rs`, `HiddenItems`).
 - **Which nodes are hidden** (`HiddenItems::is_hidden`): the node has tag keys and *every* one equals a hidden key or
   lies below one. "Below" is a prefix cut at `\` or `!`, so `r:c:\lib\pack.zip` covers `r:c:\lib\pack.zip!a\b.stl` and
-  `r:c:\lib\pack.zip\x` but not `r:c:\lib\pack.zip2`. "Every key" matters for a Models node merged from several
-  places: hiding one zip in the Files view hides that zip's files in the Models view, but not a model merged with
-  another zip. Hiding a Files folder hides the Models node that lives in it, and the folders below.
+  `r:c:\lib\pack.zip\x` but not `r:c:\lib\pack.zip2`. "Every key" matters for a folder merged from several
+  real paths: it is hidden only when all of them are.
 - **Own or inherited** (`hide_state`): **own** when every key of the node is itself a hidden key (the Hidden checkbox
   is checked); **inherited** when it is hidden only through a folder above or through its real path. Shadowed nodes
   share their owner's keys, so they follow the owner, and editing them is refused as for tags.
@@ -577,8 +653,8 @@ tags the user removed; see [Tags](#kinds).)
   backend keeps no global state for it). `browse::Hide` carries the hidden set, the toggle and the pruned counts:
   - listings leave hidden items out, and `Item.children` doesn't count them;
   - the counts of items and of the listed folder leave out hidden subtrees (`counts_visible`; a hidden node keeps its
-    own counts). They are computed once per view and set of hidden keys and cached in `AppState` (`hide()`), valid
-    while the views and the set's fingerprint are the same, so any flag edit or index run invalidates them by itself;
+    own counts). They are computed once per tree and set of hidden keys and cached in `AppState` (`hide()`), valid
+    while the tree and the set's fingerprint are the same, so any flag edit or index run invalidates them by itself;
   - carousels leave out the pictures of hidden descendants, and a saved picture that is hidden falls back to the
     default;
   - walking a path (`Hide::walk`) treats a hidden folder as missing, so turning Show hidden off inside a hidden folder
@@ -619,16 +695,16 @@ tags the user removed; see [Tags](#kinds).)
 - **Rubber band** (`band.ts`, `bandgesture.ts`): hit-tested from the grid geometry (`gridHits`: cols, tile, gap, pad,
   row height; `listHits` for rows), not from DOM elements, so rows scrolled past count in the virtualized grid. It
   auto-scrolls near the top and bottom edges.
-- **Lifetime:** navigation, a view switch and a new query, scope or mode clear the selection. The refresh after a tag
+- **Lifetime:** navigation and a new query, scope or mode clear the selection. The refresh after a tag
   edit or an index run keeps it, minus items that are gone (`prune`).
 - **Single-item behaviour stays as it is:** plain click, double-click open, the 6 px drag, carousel arrows,
   right-click, and the one-item tag panel. Open, Reveal, Rescan and Use as folder thumbnail are single-item only.
 
 ### Bulk tags
 
-- `nodes_tags(view, targets)` returns `TargetTags { own, hidden, editable, covered }` per target. `editable` = has tag
+- `nodes_tags(targets)` returns `TargetTags { own, hidden, editable, covered }` per target. `editable` = has tag
   keys and no owner. `covered` = not editable because its owner is among the targets.
-- `edit_tags(view, targets, op, kind, tag)` → `{ changed, skipped }`. Not-editable targets are skipped, and counted
+- `edit_tags(targets, op, kind, tag)` → `{ changed, skipped }`. Not-editable targets are skipped, and counted
   only if not covered. Per target:
   - `add`: add the value (single-value kinds replace).
   - `remove`: delete the user-set value and hide the generated one, whichever are present.

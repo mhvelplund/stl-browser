@@ -3,8 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { createInfoCache } from "./infocache";
 
-export type View = "models" | "files";
-
 /** `hidden` is the flag of hidden items: it is edited like a tag but never listed among an item's tags. */
 export type TagKind = "user" | "support" | "creator" | "edition" | "hidden";
 
@@ -23,7 +21,6 @@ export type Item = {
   fileKind: string | null;
   openable: boolean;
   children: number;
-  models: number;
   files: number;
   images: number;
   /** The composite's cells; empty when there is no composite slot. */
@@ -45,13 +42,11 @@ export type Thumb = { entryId: number; key: string };
 export type ThumbReady = { entryId: number; url: string | null; extras: string[]; pending: number };
 
 export type Listing = {
-  view: View;
   path: string[];
   name: string;
   /** The folder's node key: what its saved thumbnail choice is stored under. */
   key: string;
   real: string[];
-  models: number;
   files: number;
   images: number;
   items: Item[];
@@ -127,21 +122,36 @@ export type ExtractDone = {
  * files of hidden items left out because Show hidden is off. */
 export type DragInfo = { files: number; skipped: number; hidden: number };
 
+/** One item a delete takes, with the real paths deleted for it. */
+export type DeleteItem = { name: string; real: string[] };
+/** A merged folder that stands for several folders on disk. */
+export type Merged = { name: string; folders: number };
+/** What the delete confirmation shows. */
+export type DeletePlan = {
+  items: DeleteItem[];
+  /** Bytes: on-disk sizes, and the unpacked size of archive members. */
+  size: number;
+  /** Every archive that will be rewritten (each level of a nested one). */
+  archives: string[];
+  merged: Merged[];
+  /** "Recycle Bin" or "Trash"; null where things are deleted for good. */
+  bin: string | null;
+};
+/** The result of a delete: real paths `deleted` of `total`, one error per failed path or archive. */
+export type DeleteDone = { items: number; deleted: number; total: number; errors: string[] };
+
 /** Hidden items are left out of listings, counts, carousels and searches unless `showHidden`. */
-export const listFolder = (view: View, path: string[], showHidden: boolean) =>
-  invoke<Listing>("list_folder", { view, path, showHidden });
-/** The folder of view `to` matching the folder at `path` of view `from`. */
-export const locate = (from: View, path: string[], to: View) => invoke<string[]>("locate", { from, path, to });
+export const listFolder = (path: string[], showHidden: boolean) => invoke<Listing>("list_folder", { path, showHidden });
 /** Open a file in its Windows app (extracted to a temp folder first if it is in an archive). */
-export const openFile = (view: View, path: string[], name: string) => invoke<void>("open_file", { view, path, name });
+export const openFile = (path: string[], name: string) => invoke<void>("open_file", { path, name });
 /** Open the OS file manager on the folder holding the item, with it selected. */
-export const reveal = (view: View, path: string[], name: string) => invoke<void>("reveal", { view, path, name });
+export const reveal = (path: string[], name: string) => invoke<void>("reveal", { path, name });
 /** The Reveal menu entry's text for this OS ("Reveal in Explorer", "… in Finder", "… in File System"). */
 export const revealMenuLabel = () => invoke<string>("reveal_menu_label");
 /** The folders and files below `path` whose names match `query`. */
-export const search = (view: View, path: string[], query: string, mode: SearchMode, caseSensitive: boolean, showHidden: boolean) =>
-  invoke<Found>("search", { view, path, query, mode, caseSensitive, showHidden });
-/** The archives below `path` (Files view) that have a copy with the same content, grouped per content. */
+export const search = (path: string[], query: string, mode: SearchMode, caseSensitive: boolean, showHidden: boolean) =>
+  invoke<Found>("search", { path, query, mode, caseSensitive, showHidden });
+/** The archives below `path` that have a copy with the same content, grouped per content. */
 export const findDuplicates = (path: string[], showHidden: boolean) => invoke<Duplicates>("find_duplicates", { path, showHidden });
 /** One row of a folder's tag section: how many of its mesh files have the tag. */
 export type TagCount = { kind: TagKind; name: string; count: number };
@@ -150,8 +160,8 @@ export type TagCount = { kind: TagKind; name: string; count: number };
 export type FolderInfo = { files: number; bytes: number; tags: TagCount[] };
 
 /** The folder `name` listed at `path` (`name === ""` is that folder), asked for when the pointer rests on it. */
-export const folderInfo = (view: View, path: string[], name: string, showHidden: boolean) =>
-  invoke<FolderInfo>("folder_info", { view, path, name, showHidden });
+export const folderInfo = (path: string[], name: string, showHidden: boolean) =>
+  invoke<FolderInfo>("folder_info", { path, name, showHidden });
 /** `folderInfo` answers kept until an index run or a tag / hide edit; see `infocache.ts`. */
 export const infoCache = createInfoCache(folderInfo);
 /** A tag or hide edit may change the info boxes: forget their answers once it is done (also when it failed part-way). */
@@ -188,7 +198,7 @@ export const onUpdateProgress = (cb: (p: UpdateProgress) => void): Promise<Unlis
 export const status = () => invoke<Status>("status");
 export const addFolder = (path: string) => invoke<RootInfo>("add_folder", { path });
 /** Rescan the folder at `path` (everything at the library root). */
-export const rescan = (view: View, path: string[]) => invoke<void>("rescan", { view, path });
+export const rescan = (path: string[]) => invoke<void>("rescan", { path });
 export const cancelIndex = () => invoke<void>("cancel_index");
 export const cancelExtract = () => invoke<void>("cancel_extract");
 export const requestThumbs = (high: number[], low: number[]) =>
@@ -210,15 +220,15 @@ export type NodeTags = {
   hideFrom: string[] | null;
 };
 
-export const nodeTags = (view: View, path: string[], name: string) => invoke<NodeTags>("node_tags", { view, path, name });
-export const addTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  edited(invoke<void>("add_tag", { view, path, name, kind, tag }));
-export const removeTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  edited(invoke<void>("remove_tag", { view, path, name, kind, tag }));
-export const hideTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  edited(invoke<void>("hide_tag", { view, path, name, kind, tag }));
-export const unhideTag = (view: View, path: string[], name: string, kind: TagKind, tag: string) =>
-  edited(invoke<void>("unhide_tag", { view, path, name, kind, tag }));
+export const nodeTags = (path: string[], name: string) => invoke<NodeTags>("node_tags", { path, name });
+export const addTag = (path: string[], name: string, kind: TagKind, tag: string) =>
+  edited(invoke<void>("add_tag", { path, name, kind, tag }));
+export const removeTag = (path: string[], name: string, kind: TagKind, tag: string) =>
+  edited(invoke<void>("remove_tag", { path, name, kind, tag }));
+export const hideTag = (path: string[], name: string, kind: TagKind, tag: string) =>
+  edited(invoke<void>("hide_tag", { path, name, kind, tag }));
+export const unhideTag = (path: string[], name: string, kind: TagKind, tag: string) =>
+  edited(invoke<void>("unhide_tag", { path, name, kind, tag }));
 export const allTags = () => invoke<Tag[]>("all_tags");
 
 /** An item: `name` in the folder at `path` (`name === ""` is that folder). */
@@ -230,13 +240,17 @@ export type EditOp = "add" | "remove" | "fill";
 /** `changed`: targets written; `skipped`: targets that can't be tagged (not counting covered ones). */
 export type EditResult = { changed: number; skipped: number };
 
-export const nodesTags = (view: View, targets: Target[]) => invoke<TargetTags[]>("nodes_tags", { view, targets });
-export const editTags = (view: View, targets: Target[], op: EditOp, kind: TagKind, tag: string) =>
-  edited(invoke<EditResult>("edit_tags", { view, targets, op, kind, tag }));
+export const nodesTags = (targets: Target[]) => invoke<TargetTags[]>("nodes_tags", { targets });
+export const editTags = (targets: Target[], op: EditOp, kind: TagKind, tag: string) =>
+  edited(invoke<EditResult>("edit_tags", { targets, op, kind, tag }));
 
-export const beginDrag = (view: View, targets: Target[], showHidden: boolean) => invoke<DragInfo>("begin_drag", { view, targets, showHidden });
-export const extractTo = (view: View, targets: Target[], dest: string, showHidden: boolean) =>
-  invoke<void>("extract_to", { view, targets, dest, showHidden });
+export const beginDrag = (targets: Target[], showHidden: boolean) => invoke<DragInfo>("begin_drag", { targets, showHidden });
+export const extractTo = (targets: Target[], dest: string, showHidden: boolean) =>
+  invoke<void>("extract_to", { targets, dest, showHidden });
+/** What deleting `targets` would do, or why it can't be done. */
+export const deletePlan = (targets: Target[]) => invoke<DeletePlan>("delete_plan", { targets });
+/** Delete `targets`, then rescan what changed (`index-progress`, `index-done`). */
+export const deleteItems = (targets: Target[]) => invoke<DeleteDone>("delete_items", { targets });
 
 export const onIndexProgress = (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>
   listen<IndexProgress>("index-progress", (e) => cb(e.payload));

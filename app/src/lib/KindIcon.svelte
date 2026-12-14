@@ -4,7 +4,6 @@
 
   const shape = $derived.by(() => {
     if (kind === "locked") return "locked";
-    if (kind === "model") return "model";
     if (kind === "archive") return "archive";
     if (kind === "volume") return "volume";
     if (kind === "image" || fileKind === "image") return "image";
@@ -21,9 +20,6 @@
     <rect x="8" y="20" width="48" height="24" rx="4" />
     <path d="M8 34h48" />
     <circle cx="48" cy="39" r="1.6" fill="currentColor" />
-  {:else if shape === "model"}
-    <path d="M32 8 52 19v26L32 56 12 45V19z" />
-    <path d="M12 19l20 11 20-11M32 30v26" />
   {:else if shape === "archive"}
     <path d="M10 22l22-10 22 10v22L32 54 10 44z" />
     <path d="M10 22l22 10 22-10M32 32v22" />

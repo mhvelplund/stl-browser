@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext } from "svelte";
   import type { SvelteMap } from "svelte/reactivity";
-  import type { Item, View } from "./api";
+  import type { Item } from "./api";
   import { infoHover, INFO_CONTEXT, type HoverTarget, type InfoContext } from "./infohover";
   import { slots, step, type Extras } from "./carousel";
   import { press, shouldStart, type Press } from "./dragstart";
@@ -13,7 +13,6 @@
 
   let {
     item,
-    view,
     selected,
     slot,
     urls,
@@ -31,7 +30,6 @@
     caption?: string;
     /** Name ranges to highlight (search matches). */
     marks?: [number, number][];
-    view: View;
     selected: boolean;
     /** The slot shown now. */
     slot: number;
@@ -56,7 +54,7 @@
   /** Folders open an info box once the pointer rests; files and locked archives keep the path tooltip. */
   const infoTarget = (): HoverTarget | null =>
     item.openable && ctx
-      ? { view: ctx.view(), path: "parent" in item ? (item.parent as string[]) : ctx.listPath(), name: item.name, real: item.real, showHidden: ctx.showHidden() }
+      ? { path: "parent" in item ? (item.parent as string[]) : ctx.listPath(), name: item.name, real: item.real, showHidden: ctx.showHidden() }
       : null;
 
   function pointerMove(e: PointerEvent) {
@@ -70,7 +68,7 @@
     onMenu(item, e.clientX, e.clientY);
   }
 
-  const badge = $derived(item.badge ?? (item.kind === "model" ? "MODEL" : null));
+  const badge = $derived(item.badge);
   const all = $derived(slots(item, extras));
 
   function key(e: KeyboardEvent) {
@@ -119,7 +117,7 @@
       <TagDots tags={item.tags} inherited={item.inherited} hiding={item.hide} />
     </span>
     <span class="name">{#if marks}{#each runs(item.name, marks) as r, i (i)}{#if r.hit}<mark>{r.text}</mark>{:else}{r.text}{/if}{/each}{:else}{item.name}{/if}</span>
-    <span class="sub">{caption ?? subtitle(item, view)}</span>
+    <span class="sub">{caption ?? subtitle(item)}</span>
   </button>
   {#if all.length > 1}
     <button type="button" class="arrow left" aria-label="Previous thumbnail" onclick={(e) => flip(e, -1)} ondblclick={(e) => e.stopPropagation()}>

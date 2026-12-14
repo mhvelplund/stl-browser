@@ -10,7 +10,6 @@
     mode = $bindable(),
     caseSensitive = $bindable(),
     asList = $bindable(),
-    showCase,
     scope,
     error,
     note,
@@ -21,8 +20,6 @@
     caseSensitive: boolean;
     /** Show the results as a compact list instead of tiles. */
     asList: boolean;
-    /** Only the Files view keeps the case of names; the Models view's are lowercase. */
-    showCase: boolean;
     scope: string[];
     error: string;
     note: string;
@@ -168,9 +165,7 @@
       <button type="button" class="seg" class:on={mode === m.id} aria-pressed={mode === m.id} title={m.title} onclick={() => (mode = m.id)}>{m.label}</button>
     {/each}
   </div>
-  {#if showCase}
-    <button type="button" class="case" class:on={caseSensitive} aria-pressed={caseSensitive} aria-label="Match case" title="Match case" onclick={() => (caseSensitive = !caseSensitive)}>Aa</button>
-  {/if}
+  <button type="button" class="case" class:on={caseSensitive} aria-pressed={caseSensitive} aria-label="Match case" title="Match case" onclick={() => (caseSensitive = !caseSensitive)}>Aa</button>
   <button
     type="button"
     class="case layout"

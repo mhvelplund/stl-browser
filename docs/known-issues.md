@@ -12,9 +12,10 @@ when a review defers them.
 - **Stop waits for the current source.** Listing one big archive can't be interrupted part-way.
 - **Adding an outer root after an inner one** re-reads every archive, because the cache lookup filters on `root_id`.
   The result is correct but slow, and there is no test.
-- **Adding an outer root changes the resolution unit and the `m:` keys** of the inner content: it all becomes one
-  collection. Saved thumbnail choices (`selected_thumb`) use `m:` keys, so they are lost for that content. Tags avoid
-  this with real-path keys.
+- **Adding an outer root changes the resolution unit** of the inner content: it all becomes one collection, which can
+  change the generated tags the resolver gives it. User tags are keyed by real path and don't change.
+- **Old `selected_thumb` rows with `m:` keys** (thumbnail choices made in the removed Models view) are kept but never
+  read, and nothing cleans them up.
 - **Duplicate roots already in an old DB** (`D:\Models` and `d:\models\`) are never merged. New ones are refused.
 - **A source that keeps failing** makes its collection re-resolve on every run (about 0.1 s per collection).
 - **A rescan of a folder that was renamed on disk** deletes its sources, but the new name is outside the scope and isn't
@@ -31,14 +32,15 @@ when a review defers them.
 
 - **`parse_name` compiles a regex on every call.**
 - **ASCII-only digit checks** (`is_digits`, the designer-tag test). Sources with no collection are skipped.
-- **Same-stem archives merge** (`X.zip` + `x.rar` become one model), as in the prototype. The `x_1`/`x_2` rule applies
-  only to the Files view.
-- **Models without images show their first mesh in tree order**, often a base or an arm. Picking the largest file would
-  do better.
-- **The Models view can show fewer documents than the Files view** for the same scope, because the resolver doesn't
-  place boilerplate like readmes and licenses.
+- **Same-stem archives merge** (`X.zip` + `x.rar` become one model in the internal model tree), as in the prototype,
+  so both archives get that model's generated tags. The Files tree keeps them apart (`x_1`/`x_2`).
+- **The resolver only feeds generated tags now**, but it still runs on every index run and its model tree is built with
+  every Files tree (then dropped), which costs index time and a moment of memory for little: three tag kinds.
+- **A model's tags land where the resolver put the model's real path.** A model whose only variant is `Supported/` has
+  the variant folder as its real path, so the `supported` folder (and its files) gets the flag, not the model's own
+  folder; `supported:yes` lists the variant folder.
 - **The default shown endings leave out some kinds the resolver knows** (`ply ztl zpr step stp`,
-  `cbddlp goo pwmo pwms`, `rtf`), so a model made only of those shows a file count but opens empty.
+  `cbddlp goo pwmo pwms`, `rtf`), so a folder holding only those shows a file count but opens empty.
 
 ## App and startup
 
@@ -49,8 +51,10 @@ when a review defers them.
 - **`Listing.path` echoes the request's casing.** It's harmless today because the UI always sends tree names.
 - **"files" means two things on screen.** The footer counts every indexed entry, while the title and tiles count only
   mesh files.
+- **The footer and the index result still count models** (`Status.models`, `IndexDone.models`): the resolver's models,
+  which the app no longer shows.
 - **Selecting a tile hides the last index result** in the status bar until the selection clears.
-- **Folders that hold only hidden files** show as empty folders, in both views.
+- **Folders that hold only hidden files** show as empty folders.
 
 ## Update check
 
@@ -83,8 +87,9 @@ when a review defers them.
 - **A NULL entry size becomes 0**, which bypasses the size caps. Archive listings always store sizes.
 - **Orphaned cache files are never removed**, so the cache grows as archives change. Deleting `thumbs/` is always safe.
 - **Carousels ask for up to 6 STL renders** as well as images, so a first visit renders more. Collecting pictures walks
-  until both caps are reached, and `locate` lowercases every real path of the target view on each switch. Both are fine
-  on a large library so far.
+  until both caps are reached. Both are fine on a large library so far.
+- **Folders without images show their first mesh in tree order**, often a base or an arm. Picking the largest file would
+  do better.
 - **Not checked by hand:** thumbnails in the light theme, OBJ files from real data, padlock tiles next to
   thumbnails, the turntable on hover and a 3MF's carousel in the running app.
 - **A mesh whose strip always fails** (a renderer panic) is re-read each time its folder is shown, since only a
@@ -117,28 +122,46 @@ when a review defers them.
 - **Opening an archive member blocks its command** until the member is extracted, shows only "Opening …", and can't be
   stopped.
 - **Reveal can't go inside archives on macOS and other targets:** Finder and the Linux file managers show the archive
-  on disk, not the member. On Windows an archive nested in a zip is revealed as a member of the outer zip, and
-  whether Explorer parses paths inside 7z and RAR files depends on the Windows build (otherwise the archive on disk is
-  revealed). Reveal waits for Explorer on its own thread but gives no progress, and an item whose real path is gone
+  on disk, not the member. On Windows Explorer only goes inside zips: an archive nested in a zip is revealed as a
+  member of the outer zip, and anything inside a RAR or 7z (at any depth) reveals the outermost archive that is not a
+  zip, even where Explorer could browse it with an associated app. Reveal waits for Explorer on its own thread but gives no progress, and an item whose real path is gone
   (stale index) only reports the error.
 - **Files opened from archives stay in `%TEMP%`** until the next app start, and one still open in its app then isn't
   deleted.
+
+## Delete
+
+- **Files inside RAR archives can't be deleted** (there is no RAR writer); they are refused up front. A whole RAR can.
+- **Old-style split RARs** (`Kit.rar` + `Kit.r00`, `Kit.r01`…) are not known to discovery (only `.partN.rar` volumes
+  are), so deleting `Kit.rar` leaves the `.rNN` volumes on disk.
+- **Rewriting a 7z re-encodes everything kept**, one pass, LZMA2, not solid: slow for a big archive, the result can be
+  bigger than the original, and the original's compression settings and solid blocks are not kept. ZIPs are copied
+  raw.
+- **No undo of a rewrite beyond the bin:** the original archive is in the Recycle Bin / Trash, so undo means restoring
+  it by hand over the new one.
+- **Rewriting needs room for a full copy** of the archive in its folder (and of each changed nested archive in the
+  temp folder, or in memory up to 256 MiB).
+- **No progress for a long delete:** the status bar says "Deleting…" until it is done, and it can't be stopped.
+- **Network drives without a recycle bin:** Windows asks before deleting for good (`FOF_WANTNUKEWARNING`); that dialog
+  has no owner window. Declining it counts as a failure, and an archive is left as it was.
+- **The size is a mix:** files on disk count their disk size, archive members their unpacked size, and a locked archive
+  inside another counts 0.
+- **The macOS Trash path has not been tried on a Mac yet** (it compiles behind `cfg(target_os = "macos")`).
+- **No test drives the UI**: the menu entry, the Del key and `DeleteDialog` were checked by type check and the
+  pure-module tests (`delete.ts`) only. The real recycle bin is tried by an ignored test
+  (`cargo test -p app --lib real_recycle_bin -- --ignored`).
 
 ## Accessibility and polish
 
 - **Tab can't reach tiles outside the rendered rows**, and there are no arrow keys in the grid (and no keyboard-only
   selection moves).
 - **The progress block's `role="status"`** announces every source.
-- **Locked tiles are tinted, not dimmed.** A view switch draws one frame with the old listing. After a fallback, the
-  old scroll offset is restored.
+- **Locked tiles are tinted, not dimmed.** After a fallback, the old scroll offset is restored.
 - **Tag popover:** it may flash for a frame at the top-left, and it is mouse-only (the dots have only an
   `aria-label`).
 
 ## Tags and search
 
-- **Siblings that share a folder share user tags and hides** when that folder isn't their parent's path (two models
-  from loose files in one folder below a group with a folder of its own). Fixing it needs node-level keys that survive
-  adding an outer root.
 - **Tag search:**
   - `tag:"a"b` becomes the tag `a` plus the term `b`; this is unspecified.
   - The ancestor walk computes effective tags even when the query has no tag terms.
@@ -152,7 +175,7 @@ when a review defers them.
     very large library.
 - **Tag store:** an unknown kind in a row is dropped silently, `hide` accepts any kind but the Hidden flag, and a user tag on a vanished
   path is kept for good.
-- **Generated tags:** the Files-view copy skips Image and Locked nodes when matching by path, and `groups.attrs` JSON
+- **Generated tags:** the copy onto the Files tree (`copy_tags`) skips Image and Locked nodes when matching by path, and `groups.attrs` JSON
   parsing has no test. Suggestion de-duplication in the tag panel has no test.
 
 ## Hidden items
@@ -173,10 +196,9 @@ when a review defers them.
 - **Archives that can't be compared are silent:** empty archives, archives of zero-byte files and archives with a
   non-empty member that has no CRC (some 7z) never show as duplicates, and nothing says they were left out.
 - **A set's size is the total of its members**, not the size of the archive files (which differ for re-packed copies).
-- **Models view isn't supported;** the button is disabled there.
 - **The first run reads every entry** (one query over `entries`, grouped in memory) while holding the DB connection, so
   other commands wait for it on a very large index. Later runs use the cache until the next index run.
-- **Case-variant folders** that merge into one Files-view node keep the first node key, so an archive that only exists
+- **Case-variant folders** that merge into one Files node keep the first node key, so an archive that only exists
   under the other spelling is not matched to its node.
 - **No test drives the UI**: the button, `DupeBar`, `DupeTiles` and the result headers were checked by type check, a
   production build and the pure-module tests only.
@@ -198,5 +220,5 @@ when a review defers them.
 - Filters other than `tag:`, `supported:` and `hidden:` terms (such as "has no picture"), and negation (`-tag:x`).
 - Catalog id as a tag.
 - Searching file contents or readmes, saved searches, and search history.
-- Showing the original case on Files-view tiles (they show the lowercase name; the case appears only in search).
+- Showing the original case on tiles (they show the lowercase name; the case appears only in search).
 - Bulk Open, Rescan or Use as folder thumbnail for a selection.
