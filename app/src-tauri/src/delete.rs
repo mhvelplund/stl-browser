@@ -481,6 +481,12 @@ mod tests {
         Target { path: v(path), name: name.into() }
     }
 
+    /// A disk path written Windows-style (`D:\x\a.stl`), as this OS spells it (`/D/x/a.stl`
+    /// elsewhere), so `Path::parent` splits it.
+    fn native(p: &str) -> PathBuf {
+        if cfg!(windows) { PathBuf::from(p) } else { PathBuf::from(format!("/{}", p.replace(':', "").replace('\\', "/"))) }
+    }
+
     /// A recycle bin that moves things into `bin/` under a fresh number.
     fn fake_bin(bin: PathBuf) -> impl FnMut(&Path) -> Result<(), String> {
         let mut n = 0;
@@ -562,10 +568,10 @@ mod tests {
     fn the_scope_keeps_a_sibling_folder_with_a_bang() {
         let p = Planned {
             plan: DeletePlan { items: vec![], size: 0, archives: vec![], merged: vec![], bin: None },
-            disk: vec![PathBuf::from(r"D:\x\Grove\a.stl"), PathBuf::from(r"D:\x\Grove!extra\b.stl")],
+            disk: vec![native(r"D:\x\Grove\a.stl"), native(r"D:\x\Grove!extra\b.stl")],
             archives: vec![],
         };
-        assert_eq!(rescan_scope(&p), [PathBuf::from(r"D:\x\Grove"), PathBuf::from(r"D:\x\Grove!extra")]);
+        assert_eq!(rescan_scope(&p), [native(r"D:\x\Grove"), native(r"D:\x\Grove!extra")]);
     }
 
     #[test]
@@ -735,10 +741,10 @@ mod tests {
     fn the_scope_holds_parent_folders_and_rewritten_archives() {
         let p = Planned {
             plan: DeletePlan { items: vec![], size: 0, archives: vec![], merged: vec![], bin: None },
-            disk: vec![PathBuf::from(r"D:\x\Coll\Orc\a.stl"), PathBuf::from(r"D:\x\Coll\Orc")],
-            archives: vec![(PathBuf::from(r"D:\x\Coll\Orc\k.zip"), Edit::default()), (PathBuf::from(r"D:\y\k.7z"), Edit::default())],
+            disk: vec![native(r"D:\x\Coll\Orc\a.stl"), native(r"D:\x\Coll\Orc")],
+            archives: vec![(native(r"D:\x\Coll\Orc\k.zip"), Edit::default()), (native(r"D:\y\k.7z"), Edit::default())],
         };
-        assert_eq!(rescan_scope(&p), [PathBuf::from(r"D:\x\Coll"), PathBuf::from(r"D:\y\k.7z")]);
+        assert_eq!(rescan_scope(&p), [native(r"D:\x\Coll"), native(r"D:\y\k.7z")]);
     }
 
     #[test]
