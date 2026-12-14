@@ -42,6 +42,7 @@ windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Co
 libc = "0.2"
 
 [dev-dependencies]
+sevenz-rust2 = "0.24.1"
 tempfile = "3"
 zip = "9.1.2"
 

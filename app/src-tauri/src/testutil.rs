@@ -47,6 +47,15 @@ pub fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     w.finish().unwrap().into_inner()
 }
 
+/// A 7z holding the given files.
+pub fn sevenz(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut w = sevenz_rust2::ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
+    for (name, data) in files {
+        w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file(name), Some(*data)).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
 /// Like `library`, but `<dir>/lib/Vol/<rel>` holds the given files (zips and the like).
 pub fn library_of(dir: &Path, files: &[(&str, &[u8])]) -> AppState {
     for (rel, body) in files {

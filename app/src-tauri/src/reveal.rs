@@ -2,9 +2,12 @@
 //! holds an item, with the item selected.
 //!
 //! An item's real paths look like `D:\x\Pack.rar!Inner/model.zip!folder/body.stl` (`!` at each
-//! archive boundary). Windows Explorer can browse inside zips (and, on recent builds, other
-//! archive types), so there the deepest path it can parse is tried first, falling back one
-//! archive level at a time. Other targets reveal the archive (or file) on disk.
+//! archive boundary). Windows Explorer browses inside zips, so there the deepest path it can
+//! parse is tried first, falling back one archive level at a time. It never goes inside any
+//! other archive: recent builds parse such paths, but opening one shows a modal "no app
+//! associated" error instead of failing, so the path ends at the outermost archive that is not
+//! a zip (`D:\x\Pack.rar!Inner/model.zip!a.stl` reveals `D:\x\Pack.rar`). Other targets reveal
+//! the archive (or file) on disk.
 use stl_core::names::{Kind, kind_of};
 use stl_core::vtree::NodeId;
 
@@ -31,9 +34,15 @@ fn segments(real: &str) -> Vec<&str> {
     out
 }
 
+/// Whether the archive `name` is a zip (by its extension, any case).
+fn is_zip(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("zip"))
+}
+
 /// The paths to hand the file manager for `real`, deepest first: the whole path with every
 /// archive boundary turned into a folder separator (what Explorer's shell namespace parses),
 /// then the same cut back one archive level at a time, ending at the file or archive on disk.
+/// The path only goes inside zips: it ends at the first archive that is not a zip.
 /// A trailing `/` or `!` (a folder inside an archive) is ignored.
 pub fn reveal_candidates(real: &str) -> Vec<String> {
     let segs = segments(real);
@@ -47,6 +56,12 @@ pub fn reveal_candidates(real: &str) -> Vec<String> {
     }
     let mut out = vec![path.clone()];
     for s in inner {
+        // Explorer browses zips only: inside any other archive, the shell shows a modal "no app
+        // associated" error instead of failing, so stop at that archive
+        let archive = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+        if !is_zip(archive) {
+            break;
+        }
         path.push(sep);
         path.push_str(&s.trim_matches(['\\', '/']).replace(['\\', '/'], &sep.to_string()));
         out.push(path.clone());
@@ -218,11 +233,34 @@ mod tests {
     }
 
     #[test]
-    fn nested_archives_fall_back_one_level_at_a_time() {
+    fn nested_zips_fall_back_one_level_at_a_time() {
         assert_eq!(
-            reveal_candidates(r"D:\x\Pack.rar!Inner/model.zip!folder/body.stl"),
-            v(&[r"D:\x\Pack.rar\Inner\model.zip\folder\body.stl", r"D:\x\Pack.rar\Inner\model.zip", r"D:\x\Pack.rar"])
+            reveal_candidates(r"D:\x\a.zip!in.zip!d/f.stl"),
+            v(&[r"D:\x\a.zip\in.zip\d\f.stl", r"D:\x\a.zip\in.zip", r"D:\x\a.zip"])
         );
+        assert_eq!(
+            reveal_candidates(r"D:\x\Pack.ZIP!Inner/model.Zip!folder/body.stl"),
+            v(&[r"D:\x\Pack.ZIP\Inner\model.Zip\folder\body.stl", r"D:\x\Pack.ZIP\Inner\model.Zip", r"D:\x\Pack.ZIP"])
+        );
+    }
+
+    #[test]
+    fn reveal_never_goes_inside_an_archive_that_is_not_a_zip() {
+        assert_eq!(reveal_candidates(r"D:\x\Coll\Sub\Kit.rar!Inner Folder/Kit_2.rar"), v(&[r"D:\x\Coll\Sub\Kit.rar"]));
+        assert_eq!(reveal_candidates(r"D:\x\Pack.rar!Inner/model.zip!folder/body.stl"), v(&[r"D:\x\Pack.rar"]));
+        assert_eq!(reveal_candidates(r"D:\x\Kit Pack.7z!Inner Folder/Kit_Pack_2.7z!part a.stl"), v(&[r"D:\x\Kit Pack.7z"]));
+        assert_eq!(reveal_candidates(r"D:\x\Kit Pack.7z!"), v(&[r"D:\x\Kit Pack.7z"]));
+    }
+
+    #[test]
+    fn reveal_goes_inside_zips_down_to_the_first_other_archive() {
+        assert_eq!(reveal_candidates(r"D:\x\Pack.zip!~Folder/Kit.rar"), v(&[r"D:\x\Pack.zip\~Folder\Kit.rar", r"D:\x\Pack.zip"]));
+        assert_eq!(reveal_candidates(r"D:\x\a.zip!dir/b.7z!c.stl"), v(&[r"D:\x\a.zip\dir\b.7z", r"D:\x\a.zip"]));
+        assert_eq!(
+            reveal_candidates(r"D:\x\a.zip!in.zip!Kit_Pack 2.7z!d/f.stl"),
+            v(&[r"D:\x\a.zip\in.zip\Kit_Pack 2.7z", r"D:\x\a.zip\in.zip", r"D:\x\a.zip"])
+        );
+        assert_eq!(reveal_candidates("/x/a.zip!b.rar!c.stl"), v(&["/x/a.zip/b.rar", "/x/a.zip"]));
     }
 
     #[test]
@@ -272,6 +310,37 @@ mod tests {
         assert!(r[0].replace('\\', "/").ends_with("lib/Vol/Coll/Orc"), "{r:?}");
         assert!(real_paths(&views, &p, "gone.stl").is_err());
         assert!(real_paths(&views, &v(&["vol", "nope"]), "orc.stl").is_err());
+    }
+
+    /// A 7z inside a 7z inside a folder, and a copy of it inside a top-level zip, found as
+    /// duplicates and revealed the way the Find duplicates view does it: by each hit's
+    /// `(parent, name)`.
+    #[test]
+    fn revealing_nested_archives_found_as_duplicates() {
+        use crate::testutil::{library_of, sevenz, zip};
+        let dir = tempfile::tempdir().unwrap();
+        let inner = sevenz(&[("part a.stl", b"aaa"), ("part b.stl", b"bbbb")]);
+        let outer = sevenz(&[("Inner Folder/Kit_Pack_2.7z", &inner), ("Inner Folder/notes.txt", b"n")]);
+        let pack = zip(&[("~Folder/Kit.7z", &inner), ("~Folder/extra.stl", b"e")]);
+        let state = library_of(dir.path(), &[("Coll/Sub/Kit Pack.7z", &outer), ("Pack.zip", &pack)]);
+        let d = crate::commands::find_duplicates_impl(&state, Vec::new(), false).unwrap();
+        assert_eq!(d.sets.len(), 1, "{:?}", d.sets.iter().map(|s| s.hits.iter().map(|h| (&h.parent, &h.item.name)).collect::<Vec<_>>()).collect::<Vec<_>>());
+        let views = state.views().unwrap();
+        let targets: Vec<Vec<String>> = d.sets[0]
+            .hits
+            .iter()
+            .flat_map(|h| reveal_targets(&real_paths(&views, &h.parent, &h.item.name).unwrap()))
+            .map(|t| t.iter().map(|p| p.replace('\\', "/")).collect())
+            .collect();
+        let lib = dir.path().join("lib/Vol").display().to_string().replace('\\', "/");
+        let mut want = vec![
+            vec![format!("{lib}/Coll/Sub/Kit Pack.7z")],
+            vec![format!("{lib}/Pack.zip/~Folder/Kit.7z"), format!("{lib}/Pack.zip")],
+        ];
+        let mut got = targets.clone();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want);
     }
 
     /// Manual check against the real shell (opens Explorer windows): a file, a folder and a

@@ -321,14 +321,19 @@ the item, with the item selected (`reveal.rs`, command `reveal`).
   ("Could not reveal: …" in the status bar). It works during an index run, from the old tree.
 - **Several real paths:** a merged folder (names that differ only in case) with several real paths opens one window per real path. Paths that lead to the
   same place are opened once (case-insensitive).
-- **Windows:** `reveal_candidates` turns a real path (`D:\x\Pack.rar!Inner/model.zip!folder/body.stl`) into shell
-  paths, deepest first: every `!` and `/` after the disk part becomes `\` (`…\Pack.rar\Inner\model.zip\folder\body.stl`),
-  then cut back one archive level at a time down to the archive on disk. A `!` only counts as an archive boundary after an
-  archive name (as in `disk_part`); a trailing `/` or `!` of a folder is ignored. Each candidate goes through
-  `SHParseDisplayName` and `SHOpenFolderAndSelectItems` (selecting the item in its parent); the first the shell accepts
-  wins. (`tauri_plugin_opener::reveal_item_in_dir` canonicalizes paths, so it can't go inside a zip.) Explorer browses
-  zips; a file or folder inside a zip is revealed in place, a member of an archive nested in a zip falls back to the
-  nested archive selected in its folder. Each window runs on its own thread with COM initialised (apartment-threaded).
+- **Windows:** `reveal_candidates` turns a real path (`D:\x\Pack.zip!Inner/model.zip!folder/body.stl`) into shell
+  paths, deepest first: every `!` and `/` after the disk part becomes `\` (`…\Pack.zip\Inner\model.zip\folder\body.stl`),
+  then cut back one archive level at a time down to the archive on disk. The path only goes inside zips (`.zip`, any
+  case): it ends at the first archive that is not a zip, so `D:\x\Pack.rar!Inner/model.zip!folder/body.stl` reveals
+  `D:\x\Pack.rar` and `D:\x\Pack.zip!~Folder/Kit.rar!a.stl` reveals `…\Pack.zip\~Folder\Kit.rar`, then `…\Pack.zip`.
+  Recent Windows builds parse paths inside RAR and 7z files, but opening one needs an app associated with the archive
+  type, and without one the shell shows a modal "no app associated" error instead of failing, so no fallback would
+  run. A `!` only counts as an archive boundary after an archive name (as in `disk_part`); a trailing `/` or `!` of a
+  folder is ignored. Each candidate goes through `SHParseDisplayName` and `SHOpenFolderAndSelectItems` (selecting the
+  item in its parent); the first the shell accepts wins. (`tauri_plugin_opener::reveal_item_in_dir` canonicalizes
+  paths, so it can't go inside a zip.) A file or folder inside a zip is revealed in place, a member of an archive nested
+  in a zip falls back to the nested archive selected in its folder. Each window runs on its own thread with COM
+  initialised (apartment-threaded).
 - **macOS and other targets:** the file or archive on disk is revealed with `tauri_plugin_opener::reveal_item_in_dir`;
   Finder and other file managers can't browse into archives. One window per distinct file on disk.
 
