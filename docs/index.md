@@ -2,10 +2,9 @@
 
 A desktop app for Windows and macOS (Rust + Tauri 2, Svelte 5 + TypeScript UI) for browsing 3D-print collections:
 folders of STL/OBJ/LYS files and images, often inside RAR/ZIP/7Z archives nested inside other archives. You add folders
-to an index and browse them like a file manager with very large icons, in two views:
-
-- *Models*: the resolver's cleaned-up tree (volume → collection → group → model → variant → parts).
-- *Files*: the real disk and archive layout, where archives open like folders.
+to an index and browse them like a file manager with very large icons, in the *Files* view: the real disk and archive
+layout, where archives open like folders. A model resolver works out models, variants and creators behind the scenes;
+the app uses it only for the generated tags (the Supported flag, creator and edition).
 
 Each folder shows a carousel of the pictures inside it. Items can be tagged and searched, and anything can be dragged
 out to Explorer or Finder to extract it.
@@ -15,10 +14,10 @@ out to Explorer or Finder to extract it.
 | Doc | Content |
 |---|---|
 | This page | Architecture, data on disk, invariants, testing, working notes |
-| [`features.md`](features.md) | How every feature behaves and why: indexing, views, thumbnails, drag/extract, open, search, tags, multi-select |
+| [`features.md`](features.md) | How every feature behaves and why: indexing, the Files view, thumbnails, drag/extract, open, search, tags, multi-select |
 | [`ui.md`](ui.md) | Layout, components, input, the pure TS modules, theme tokens, fixed UI text |
-| [`virtual-tree.md`](virtual-tree.md) | Resolved tables, the Models and Files trees, naming rules, hover paths, node and tag keys |
-| [`archive-patterns.md`](archive-patterns.md) | Collection layout patterns, the model resolver algorithm, the parity baseline |
+| [`virtual-tree.md`](virtual-tree.md) | Resolved tables, the Files tree and the internal model tree, naming rules, hover paths, node and tag keys |
+| [`archive-patterns.md`](archive-patterns.md) | Collection layout patterns, the model resolver algorithm (the source of generated tags), the parity baseline |
 | [`known-issues.md`](known-issues.md) | Open problems by area, and ideas not built yet |
 
 UI mockup (clickable): <https://claude.ai/artifact/Vum7b4yY5TjCBW1Csez2BH>
@@ -34,9 +33,11 @@ The repo is a Cargo workspace (`crates/*` + `app/src-tauri`), layered so I/O sta
 crates/stl-core/    pure logic, no I/O
   names.rs            file kinds and name heuristics (variants, parts, image roles, parse_name, volume_name)
   resolve/            the model resolver: physical/logical trees, model detection, asset attachment, unit collapse
-  vtree/              the tree type, naming rules and hover paths (mod.rs), models.rs and files.rs view builders,
-                      search.rs, dupes.rs (duplicate archives), filter.rs (shown endings), tags.rs, hide.rs (hidden items), export.rs (export plans),
-                      info.rs (folder info box: mesh files, size, tag counts), locate.rs (view switch)
+                      (feeds the generated tags only)
+  vtree/              the tree type, naming rules and hover paths (mod.rs), files.rs (the Files tree) and models.rs
+                      (the internal model tree behind the generated tags), search.rs, dupes.rs (duplicate archives),
+                      filter.rs (shown endings), tags.rs, hide.rs (hidden items), export.rs (export plans),
+                      info.rs (folder info box: mesh files, size, tag counts)
 crates/stl-scan/    archive access: archive.rs (ZIP/7Z/RAR behind one `Archive` trait), nested.rs, extract.rs,
                     session.rs (ExtractSession), discover.rs
 crates/stl-thumb/   cache.rs, image.rs, mesh.rs (STL/OBJ), preview.rs (3MF/LYS pictures), raster.rs (CPU renderer and
@@ -46,7 +47,7 @@ crates/stl-drag/    lib.rs (Descriptor, Contents), promise.rs (top-level items, 
                     macos.rs (NSFilePromiseProvider per top-level item, delegate on a background queue)
 crates/stl-index/   paths, db.rs (schema + migrations), config.rs, scanstore.rs, resolvestore.rs, views.rs,
                     thumbstore.rs, tagstore.rs, export.rs, dupes.rs (archives and their members' sizes and CRCs), parity.rs; bin/stlx.rs (dev CLI)
-app/src-tauri/      Tauri shell: lib.rs (setup, `thumb` protocol), state.rs (DB, cached views, duplicate groups, busy flags, thumbnail
+app/src-tauri/      Tauri shell: lib.rs (setup, `thumb` protocol), state.rs (DB, cached Files tree, duplicate groups, busy flags, thumbnail
                     service), commands.rs, browse.rs (listings, carousels, search, tags, `folder_info`), indexer.rs, thumbs.rs,
                     export.rs (begin_drag, extract_to, open_file), update.rs (startup update check: release parsing,
                     notes, installer download)
@@ -59,12 +60,13 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
   tests can call on an `AppState`. Slow commands are `#[tauri::command(async)]`. DTOs are serde `camelCase`, and the
   same shapes are mirrored in `app/src/lib/api.ts`.
 - **Events:** `index-progress`, `index-done`, `thumb-ready`, `extract-progress`, `extract-done`, `update-progress`.
-- **The tree cache:** both view trees and their per-node counts are built once (on first use) into `AppState` and
-  swapped in by the index worker after each run. The counts with hidden items left out are cached per view in
-  `AppState::hide`, tagged with the views and the hidden keys' fingerprint. Per-call user data (`selected_thumb`, tags, hidden items, hidden tags) is read from the
+- **The tree cache:** the Files tree, its per-node counts and the generated tag names (`browse::Views`) are built once
+  (on first use) into `AppState` and swapped in by the index worker after each run. `build_views` also builds the
+  resolver's model tree, but only to copy its generated tags onto the Files tree (`copy_tags`); it isn't kept. The counts
+  with hidden items left out are cached in `AppState::hide`, tagged with the tree and the hidden keys' fingerprint. Per-call user data (`selected_thumb`, tags, hidden items, hidden tags) is read from the
   DB on each command, so edits need no rebuild.
   The duplicate groups (`AppState::dupes`, read from `entries` on the first Find duplicates) are cached the same way,
-  for the views they were built from.
+  for the tree they were built from.
 
 ## Data on disk: `~/.stl-browser/`
 
@@ -75,7 +77,7 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
     `size`, `mtime`, a file-name fingerprint, `locked`, `error`), `entries` (every file, with `path`, `chain`, `size`,
     `crc`, `locked`).
   - **Resolved tables, rebuilt per (root, collection):** `groups`, `models`, `model_files`, `assets`, plus `resolved`
-    (collections that are up to date). They never hold user data.
+    (collections that are up to date). They never hold user data, and they feed only the generated tags.
   - **User data, never rebuilt:** `settings`, `selected_thumb`, `tags`, `node_tags`, `hidden_tags`. `node_tags` also
     holds the Hidden flag of *hidden items* (tag kind `hidden`); `hidden_tags` holds *hidden tags*, the generated tags
     the user removed. Keyed by stable
@@ -93,12 +95,13 @@ update `crates/stl-index/tests/db.rs` (and the app's schema-version test).
 
 | Key | Used for | Shape |
 |---|---|---|
-| Node key, Models | `selected_thumb`, carousel choices | `m:<collection>/<path>`; variants `<model key>#<variant>`, parts `<parent key>/<part>`, `#images`, `#docs` |
-| Node key, Files | the same, and every leaf in both views | `f:<source path>|<entry path>`; disk folders `f:<folder path>|` |
+| Node key, Files | `selected_thumb` (carousel choices), Find duplicates | `f:<source path>|<entry path>`; disk folders `f:<folder path>|` |
+| Node key, model tree | internal only: leaves carry their `f:` key, which `copy_tags` matches | `m:<collection>/<path>`; variants `<model key>#<variant>`, parts `<parent key>/<part>`, `#images`, `#docs` |
 | Tag key | `node_tags` (tags and the Hidden flag), `hidden_tags` | `r:` + real path, lowercased, `/` → `\`, trailing `\` trimmed |
 
-Tag keys use real paths so a tag means the same thing in both views and survives adding an outer root, which changes
-`m:` keys.
+Tag keys use real paths so a tag survives adding an outer root, and an inner-root volume shares the tags of the same
+folders in the outer volume. Old `selected_thumb` rows with `m:` keys (from the removed Models view) are kept but not
+read.
 
 ## Invariants
 
@@ -106,7 +109,7 @@ Tag keys use real paths so a tag means the same thing in both views and survives
   `locked = 1` and no entries, and shown as one padlock item. They are left out of drags and extractions.
 - **No archive may block on a password prompt or crash the app.** The release profile uses `panic = "unwind"` on
   purpose, so a panic inside an archive library becomes an error on that source or file. Don't switch to `abort`.
-- **Names shown are lowercase in both views**; real paths keep their case for hovering and extraction. Merge and
+- **Names shown are lowercase**; real paths keep their case for hovering and extraction. Merge and
   numbering rules are in [`virtual-tree.md`](virtual-tree.md).
 - **No entry id is trusted across an index run.** Drags, Extract to… and opening files are refused while a run is
   busy, and an export locates `(source, chain)` up front.
@@ -131,8 +134,8 @@ Tag keys use real paths so a tag means the same thing in both views and survives
   `STL_BROWSER_RAR_FIXTURE=<file.rar> cargo test -p stl-scan --test rar -- --ignored`. Verify RAR changes against a
   real RAR holding many nested zips.
 - **Real-data drag without a mouse:** point `STL_BROWSER_HOME` at an indexed home, set
-  `STL_BROWSER_DRAG_CHECK="models|<folder path>|<name>"`, and run `cargo test -p app --lib drag_real -- --ignored
-  --nocapture`. It drops the item on the shell's drop target for a temp folder.
+  `STL_BROWSER_DRAG_CHECK="<folder path>|<name>"` (a folder of the Files view, segments split by `/`), and run
+  `cargo test -p app --lib drag_real -- --ignored --nocapture`. It drops the item on the shell's drop target for a temp folder.
 - **Resolver regressions:** `stlx parity <other.db>` compares the resolved tables of two indexes per collection, plus
   the spot checks. See [`archive-patterns.md`](archive-patterns.md).
 - **Driving the running app:** start it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`
@@ -141,8 +144,8 @@ Tag keys use real paths so a tag means the same thing in both views and survives
 
 ## Working notes
 
-- Dev CLI: `cargo run --release -p stl-index --bin stlx -- add <dir> | index | tree models|files [<path>] [--depth N]
-  [--real] | parity <db> | extract <entry_id> <out>`.
+- Dev CLI: `cargo run --release -p stl-index --bin stlx -- add <dir> | index | tree [<path>] [--depth N] [--real]
+  | parity <db> | extract <entry_id> <out>`. `tree` prints the Files tree.
 - Two COM gotchas: `FILEDESCRIPTORW` is packed (build one, then copy it in with `write_unaligned`), and
   `CoGetInterfaceAndReleaseStream` releases the stream itself (hold it in `ManuallyDrop`).
 - unrar can't write to a temp file that is still open. Close the handle first (`NamedTempFile::into_temp_path`), or

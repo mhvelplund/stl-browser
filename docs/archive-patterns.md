@@ -1,7 +1,9 @@
 # Collection layout patterns and the model resolver
 
-The hard part of the app is mapping messy paths to **models**, each with its **preview images**, **variants** and
-**printable files**. This page lists the layouts found in the real collections (`D:\Models\Sci-Fi Collection
+The resolver maps messy paths to **models**, each with its **preview images**, **variants** and **printable files**.
+The app shows only the Files view; the resolver's output is used internally, as the source of the generated tags (the
+Supported flag, creator and edition; see [Generated tags](features.md#generated-tags-vtreetagsrs-vtreemodelsrs-viewsrs)).
+This page lists the layouts found in the real collections (`D:\Models\Sci-Fi Collection
 Vol.1` and `Vol.2`), the rule that handles each one, and the resolver that applies the rules
 (`crates/stl-core/src/resolve/`, with `names.rs`). The resolver is a faithful port of an earlier Python prototype; its
 tests live on as `crates/stl-core/tests/{names,resolve,vtree_models}.rs`.
