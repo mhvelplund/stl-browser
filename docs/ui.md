@@ -57,9 +57,18 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
     **Rescan** (folders), and **Use as folder thumbnail** (image or mesh files, in listings
     only), then **Hide** or **Unhide** (the selection, or the right-clicked item; "Unhide" when every item is hidden
     itself, through `edit_tags` with kind `hidden`);
-  - with several items selected, only Extract to… and Hide / Unhide.
+  - then **Delete** (tiles and hits, locked items included), left out while an index run or an extraction is busy;
+  - with several items selected, only Extract to…, Hide / Unhide and **Delete N items**.
 
   Escape, a click outside or scrolling closes it. The WebView's own menu is suppressed on tiles only.
+- **Delete dialog** (`DeleteDialog.svelte`), the one confirmation of a delete (see [Delete](features.md#delete)): a
+  modal `<dialog>` like the update dialog, headed "Delete <name>?" or "Delete N items?", then `N items · <size>`, up to
+  10 items, each its name over its real paths (monospace, `--muted`), then "and N more". In `--warn`: one line per
+  merged folder ("<name> stands for N folders on disk; all of them are deleted") and "This archive will be rewritten
+  without them:" / "These N archives will be rewritten without them:" over the list of archives. Then where things go
+  ("They go to the Recycle Bin. A rewritten archive's old copy goes there too.", Trash on macOS, "They are deleted for
+  good." elsewhere). Buttons **Cancel** (focused) and **Delete** (`--error` text and border). Escape is Cancel, Enter
+  presses the focused button. Keys don't reach the page while it is open.
 - **Update dialog** (`UpdateDialog.svelte`), when the startup check finds a newer release (see
   [Update check](features.md#update-check)): a modal `<dialog>` (`showModal`, a dimmed backdrop, `--bar` background,
   `--line` border) headed "Version X.Y.Z is available (you have A.B.C)". Below it, a scrolling list with one section per
@@ -129,6 +138,8 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   goes up: `mousedown` and `mouseup` are prevented so the WebView doesn't navigate. Button 4 is left alone.
 - Ctrl+A selects all shown items. Esc closes the menu, then the completion list, then search, then clears the
   selection (and a second Esc closes the duplicates).
+- Del (or Cmd+Backspace, for macOS keyboards without a Del key) deletes the selection, in listings and results,
+  after the confirmation. Del with a modifier does nothing.
 - Global keys are ignored while focus is in an input.
 - A drag starts after 6 px with the primary button held (`dragstart.ts`).
 
@@ -150,6 +161,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `dupes.ts` | Duplicate results: set headers (`N copies · size`), human sizes, flattening sets to hits, the truncation note |
 | `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited, hide)`: one `{ kind, inherited }` per kind, solid wins, a last hidden dot) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`), the Hidden checkbox and menu (`hideState`, `hideFrom`, `hideEntry`) |
 | `tagcomplete.ts` | `tag:`, `supported:` and `hidden:` completion: the term under the caret, matching names or `yes`/`no`, replacement |
+| `delete.ts` | Delete targets (locked items too), the menu label (`Delete` / `Delete N items`), `isDeleteKey`, the confirmation's text (heading, summary, 10 rows and "and N more", the archives line, merged and bin notes) and the result line |
 | `dragrun.ts` | The status-bar line for a drag that left items out (locked or too long, and hidden files) |
 | `update.ts` | The update dialog's headline, note headings in plain words (`sectionTitle`), the download line (`progressText`), and `UPDATE_CHECK_DELAY` |
 | `selection.ts`, `band.ts`, `bandgesture.ts` | Selection model, rubber-band geometry, the band gesture with auto-scroll |
@@ -207,6 +219,11 @@ Some strings are pinned by tests or by the design, so change them with care:
 - the picker title `Extract N items to`;
 - `showing first 1000`;
 - `No duplicates`, `Looking for duplicates…` and `N copies · <size>`;
+- the delete dialog: "Delete <name>?" / "Delete N items?", `N items · <size>`, "and N more", "This archive will be
+  rewritten without them:" / "These N archives will be rewritten without them:", "<name> stands for N folders on
+  disk; all of them are deleted", "They go to the <bin>. A rewritten archive's old copy goes there too." / "They are
+  deleted for good.", the buttons "Cancel" and "Delete", the menu entries "Delete" / "Delete N items", and the status
+  lines "Deleted N items", "Deleted k of n · <error>" and "Could not delete: <error>";
 - the update dialog: "Version X.Y.Z is available (you have A.B.C)", "Version X.Y.Z", "New" / "Fixed" / "Breaking
   changes", "No release notes", the buttons "Not now" ("Cancel" while downloading), "Skip this version" and "Update
   now", "Downloading…" (with `X.X MB` or `X.X of Y.Y MB`), and the status-bar notes "Version X.Y.Z skipped" and

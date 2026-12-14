@@ -767,6 +767,25 @@ pub fn disk_part(real: &str) -> &str {
     real
 }
 
+/// The parts of a real path: the file or archive on disk, then the path inside each archive
+/// below it (`D:\x\a.zip!in.zip!d/f.stl` gives three). A `!` that doesn't follow an archive
+/// name is part of a folder name. Empty parts (a trailing `!`) are dropped.
+pub(crate) fn segments(real: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in real.match_indices('!') {
+        let before = &real[start..i];
+        let name = before.rsplit(['\\', '/']).next().unwrap_or(before);
+        if stl_core::names::kind_of(name) == stl_core::names::Kind::Archive {
+            out.push(before);
+            start = i + 1;
+        }
+    }
+    out.push(&real[start..]);
+    out.retain(|s| !s.trim_matches(['\\', '/']).is_empty());
+    out
+}
+
 /// What a rescan of the folder at `path` must look at: the disk folders and archives behind it,
 /// none inside another. `None` at the library root (everything); an error when the folder is
 /// gone or has no real place.

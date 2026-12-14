@@ -173,6 +173,10 @@ impl AppState {
     pub fn is_indexing(&self) -> bool {
         self.indexing.load(Ordering::SeqCst)
     }
+
+    pub fn is_extracting(&self) -> bool {
+        self.extracting.load(Ordering::SeqCst)
+    }
 }
 
 #[cfg(test)]

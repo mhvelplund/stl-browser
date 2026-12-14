@@ -8,31 +8,11 @@
 //! associated" error instead of failing, so the path ends at the outermost archive that is not
 //! a zip (`D:\x\Pack.rar!Inner/model.zip!a.stl` reveals `D:\x\Pack.rar`). Other targets reveal
 //! the archive (or file) on disk.
-use stl_core::names::{Kind, kind_of};
 use stl_core::vtree::NodeId;
 
-use crate::browse::{Target, Views};
+use crate::browse::{Target, Views, segments};
 use crate::export::nodes_for;
 use crate::state::AppState;
-
-/// The parts of a real path: the file or archive on disk, then the path inside each archive
-/// below it (`D:\x\a.zip!in.zip!d/f.stl` gives three). A `!` that doesn't follow an archive
-/// name is part of a folder name. Empty parts (a trailing `!`) are dropped.
-fn segments(real: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    for (i, _) in real.match_indices('!') {
-        let before = &real[start..i];
-        let name = before.rsplit(['\\', '/']).next().unwrap_or(before);
-        if kind_of(name) == Kind::Archive {
-            out.push(before);
-            start = i + 1;
-        }
-    }
-    out.push(&real[start..]);
-    out.retain(|s| !s.trim_matches(['\\', '/']).is_empty());
-    out
-}
 
 /// Whether the archive `name` is a zip (by its extension, any case).
 fn is_zip(name: &str) -> bool {

@@ -130,6 +130,22 @@ pub(crate) fn open_member(
     }
 }
 
+/// Read a nested archive (a member named like `x<ext>`) to memory, or to a temp file once it
+/// grows past `limit`. The caller keeps the temp path alive while the input is used.
+pub(crate) fn spill(data: &mut dyn std::io::Read, ext: &str, limit: u64) -> Result<(ArchiveInput, Option<TempPath>), ScanError> {
+    let mut w = SpillWriter { mem: Vec::new(), file: None, limit, ext: ext.to_string() };
+    std::io::copy(data, &mut w)?;
+    match w.file {
+        Some(mut f) => {
+            f.flush()?;
+            SPILLS.fetch_add(1, Ordering::Relaxed);
+            let path = f.into_temp_path();
+            Ok((ArchiveInput::Path(path.to_path_buf()), Some(path)))
+        }
+        None => Ok((ArchiveInput::Bytes(Arc::new(w.mem), format!("member{ext}")), None)),
+    }
+}
+
 /// Buffers in memory until `limit` bytes, then moves everything to a temp file.
 struct SpillWriter {
     mem: Vec<u8>,

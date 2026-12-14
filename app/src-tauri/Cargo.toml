@@ -40,6 +40,7 @@ windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Co
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+objc2-foundation = "0.3"
 
 [dev-dependencies]
 sevenz-rust2 = "0.24.1"

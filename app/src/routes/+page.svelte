@@ -4,8 +4,10 @@
   import { SvelteMap } from "svelte/reactivity";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import * as api from "#lib/api.ts";
-  import type { Duplicates, ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, UpdateInfo } from "#lib/api.ts";
+  import type { DeletePlan, Duplicates, ExtractProgress, Found, Hit, IndexDone, IndexProgress, Item, Listing, SearchMode, Status, Target, UpdateInfo } from "#lib/api.ts";
   import ContextMenu, { type Entry } from "#lib/ContextMenu.svelte";
+  import DeleteDialog from "#lib/DeleteDialog.svelte";
+  import { deleteTargets, isDeleteKey, menuLabel as deleteLabel, resultText as deleteResult } from "#lib/delete.ts";
   import { dragHint } from "#lib/dragrun.ts";
   import { extractHint } from "#lib/extractrun.ts";
   import { requests, slotKey, slots } from "#lib/carousel.ts";
@@ -88,6 +90,8 @@
   let dupesSeq = 0;
   /** A newer release found by the startup check, until the dialog is closed. */
   let update = $state<UpdateInfo | null>(null);
+  /** The delete waiting for its confirmation. */
+  let deleting = $state<{ plan: DeletePlan; targets: Target[] } | null>(null);
 
   function readAsList(): boolean {
     try {
@@ -516,6 +520,42 @@
     tagsChanged();
   }
 
+  /** The selected tiles (or hits) to delete: locked archives too. */
+  function selectedDeleteTargets(): Target[] {
+    return showingResults ? deleteTargets(selectedHits, (h) => h.parent) : deleteTargets(selectedItems, () => nav.path);
+  }
+
+  /** Ask what deleting `targets` would do and show the confirmation; a refusal lands in the notice. */
+  async function askDelete(targets: Target[]) {
+    if (!targets.length) return;
+    if (busy || extracting) {
+      notice = `Could not delete: ${busy ? "the index is being updated" : "an extraction is running"}; try again when it is done`;
+      return;
+    }
+    try {
+      deleting = { plan: await api.deletePlan(targets), targets };
+    } catch (e) {
+      notice = `Could not delete: ${e}`;
+    }
+  }
+
+  /** Delete what was confirmed; the rescan that follows refreshes the listing and the results. */
+  async function confirmDelete() {
+    if (!deleting) return;
+    const { targets } = deleting;
+    deleting = null;
+    apply({ type: "start", hint: "Deleting…" });
+    notice = "Deleting…";
+    try {
+      const d = await api.deleteItems(targets);
+      apply({ type: "accepted" });
+      notice = deleteResult(d);
+    } catch (e) {
+      run = { ...run, busy: false };
+      notice = `Could not delete: ${e}`;
+    }
+  }
+
   /** The right-click menu of a tile, or of a search hit (which offers Open, Extract, Reveal and Hide).
    * On a selection of several, only Extract to… (of them all). */
   function showMenu(item: Item | Hit, x: number, y: number) {
@@ -529,15 +569,21 @@
       const many: Entry[] = [{ label: "Extract to…", action: () => extract(targets) }];
       const h = hideEntry(showingResults ? selectedHits : selectedItems);
       if (h) many.push({ label: h.label, action: () => setHidden(h.op) });
-      menu = targets.length ? { x, y, entries: many } : null;
+      const doomed = selectedDeleteTargets();
+      if (!busy && !extracting) many.push({ label: deleteLabel(doomed.length), action: () => askDelete(doomed) });
+      if (!targets.length) many.splice(0, 1); // all locked: nothing to extract
+      menu = many.length ? { x, y, entries: many } : null;
       return;
     }
     if (item.kind !== "locked") entries.push({ label: "Open", action: () => (hit ? launchHit(hit) : openItem(item as Item)) });
     if (item.kind !== "locked") entries.push({ label: "Extract to…", action: () => extract(targets) });
     entries.push({ label: revealLabel, action: () => revealInManager(item.name, hit ? hit.parent : nav.path) });
     const h = hideEntry([item]);
+    const doomed = selectedDeleteTargets();
+    const del: Entry | null = !busy && !extracting ? { label: deleteLabel(1), action: () => askDelete(doomed) } : null;
     if (hit) {
       if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
+      if (del) entries.push(del);
       menu = entries.length ? { x, y, entries } : null;
       return;
     }
@@ -547,6 +593,7 @@
       entries.push({ label: "Use as folder thumbnail", action: () => useAsFolderThumb(tile) });
     }
     if (h) entries.push({ label: h.label, action: () => setHidden(h.op) });
+    if (del) entries.push(del);
     menu = entries.length ? { x, y, entries } : null;
   }
 
@@ -572,6 +619,10 @@
     } else if (e.key === "Escape") {
       if (dupesOpen && !selectedCount) closeDupes();
       else clearSelection();
+    } else if (isDeleteKey(e)) {
+      if (!selectedCount) return;
+      e.preventDefault();
+      askDelete(selectedDeleteTargets());
     } else if ((e.key === "Backspace" && !e.altKey) || (e.altKey && e.key === "ArrowUp")) {
       e.preventDefault();
       goUp();
@@ -851,6 +902,9 @@
   <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => (menu = null)} />
 {/if}
 <InfoBox />
+{#if deleting}
+  <DeleteDialog plan={deleting.plan} onCancel={() => (deleting = null)} onDelete={confirmDelete} />
+{/if}
 {#if update}
   <UpdateDialog
     info={update}

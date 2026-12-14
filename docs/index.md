@@ -39,7 +39,8 @@ crates/stl-core/    pure logic, no I/O
                       filter.rs (shown endings), tags.rs, hide.rs (hidden items), export.rs (export plans),
                       info.rs (folder info box: mesh files, size, tag counts)
 crates/stl-scan/    archive access: archive.rs (ZIP/7Z/RAR behind one `Archive` trait), nested.rs, extract.rs,
-                    session.rs (ExtractSession), discover.rs
+                    session.rs (ExtractSession), discover.rs, rewrite.rs (remove members from ZIP/7Z, nested too;
+                    `replace_archive` swaps in a verified copy)
 crates/stl-thumb/   cache.rs, image.rs, mesh.rs (STL/OBJ), preview.rs (3MF/LYS pictures), raster.rs (CPU renderer and
                     turntable strip), generate.rs, queue.rs
 crates/stl-drag/    lib.rs (Descriptor, Contents), promise.rs (top-level items, writing one into a folder; all OSes);
@@ -49,7 +50,8 @@ crates/stl-index/   paths, db.rs (schema + migrations), config.rs, scanstore.rs,
                     thumbstore.rs, tagstore.rs, export.rs, dupes.rs (archives and their members' sizes and CRCs), parity.rs; bin/stlx.rs (dev CLI)
 app/src-tauri/      Tauri shell: lib.rs (setup, `thumb` protocol), state.rs (DB, cached Files tree, duplicate groups, busy flags, thumbnail
                     service), commands.rs, browse.rs (listings, carousels, search, tags, `folder_info`), indexer.rs, thumbs.rs,
-                    export.rs (begin_drag, extract_to, open_file), update.rs (startup update check: release parsing,
+                    export.rs (begin_drag, extract_to, open_file), reveal.rs, delete.rs (delete_plan, delete_items,
+                    the recycle bin per OS), update.rs (startup update check: release parsing,
                     notes, installer download)
 app/src/            SvelteKit UI (static adapter): routes/+page.svelte, components and pure modules in lib/ (see ui.md)
 ```
@@ -60,6 +62,8 @@ app/src/            SvelteKit UI (static adapter): routes/+page.svelte, componen
   tests can call on an `AppState`. Slow commands are `#[tauri::command(async)]`. DTOs are serde `camelCase`, and the
   same shapes are mirrored in `app/src/lib/api.ts`.
 - **Events:** `index-progress`, `index-done`, `thumb-ready`, `extract-progress`, `extract-done`, `update-progress`.
+  Delete (`delete_plan`, `delete_items`) has none of its own: the scoped rescan after it reports through
+  `index-progress` and `index-done`.
 - **The tree cache:** the Files tree, its per-node counts and the generated tag names (`browse::Views`) are built once
   (on first use) into `AppState` and swapped in by the index worker after each run. `build_views` also builds the
   resolver's model tree, but only to copy its generated tags onto the Files tree (`copy_tags`); it isn't kept. The counts
@@ -111,8 +115,10 @@ read.
   purpose, so a panic inside an archive library becomes an error on that source or file. Don't switch to `abort`.
 - **Names shown are lowercase**; real paths keep their case for hovering and extraction. Merge and
   numbering rules are in [`virtual-tree.md`](virtual-tree.md).
-- **No entry id is trusted across an index run.** Drags, Extract to… and opening files are refused while a run is
-  busy, and an export locates `(source, chain)` up front.
+- **No entry id is trusted across an index run.** Drags, Extract to…, opening files and Delete are refused while a
+  run is busy, and an export locates `(source, chain)` up front.
+- **Deleting never loses data silently.** Everything goes to the Recycle Bin / Trash; an archive is changed only by
+  swapping in a complete, verified copy after the original went to the bin. Nothing inside a RAR is ever changed.
 - **Only one index run and one extraction at a time** (guards on `AppState`).
 - **The UI thread never extracts.** Index runs, extraction and thumbnails run on their own threads with their own DB
   connections. Drag data is served from the MTA.
