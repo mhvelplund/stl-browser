@@ -122,9 +122,9 @@ when a review defers them.
 - **Opening an archive member blocks its command** until the member is extracted, shows only "Opening …", and can't be
   stopped.
 - **Reveal can't go inside archives on macOS and other targets:** Finder and the Linux file managers show the archive
-  on disk, not the member. On Windows an archive nested in a zip is revealed as a member of the outer zip, and
-  whether Explorer parses paths inside 7z and RAR files depends on the Windows build (otherwise the archive on disk is
-  revealed). Reveal waits for Explorer on its own thread but gives no progress, and an item whose real path is gone
+  on disk, not the member. On Windows Explorer only goes inside zips: an archive nested in a zip is revealed as a
+  member of the outer zip, and anything inside a RAR or 7z (at any depth) reveals the outermost archive that is not a
+  zip, even where Explorer could browse it with an associated app. Reveal waits for Explorer on its own thread but gives no progress, and an item whose real path is gone
   (stale index) only reports the error.
 - **Files opened from archives stay in `%TEMP%`** until the next app start, and one still open in its app then isn't
   deleted.
