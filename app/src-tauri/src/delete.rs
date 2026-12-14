@@ -351,7 +351,7 @@ pub fn execute(p: &Planned, bin: &mut dyn FnMut(&Path) -> Result<(), String>) ->
     for (a, edit) in &p.archives {
         let n = edit.len();
         done.total += n;
-        match caught(|| replace_archive(a, edit, bin)) {
+        match caught(|| replace_archive(a, edit, p.plan.bin, bin)) {
             Some(Ok(())) => done.deleted += n,
             // replace_archive's own errors name the archive
             Some(Err(e)) => done.errors.push(e),

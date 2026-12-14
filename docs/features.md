@@ -369,8 +369,12 @@ after one confirmation for the whole set (`delete.rs`, commands `delete_plan` an
   in the same folder, flushed to disk and verified (it opens and lists the expected number of files). Only then does
   the original go to the bin, and the new file is renamed into its place. If building or verifying fails, or the bin
   refuses, the original is untouched and the temp file is removed (a drop guard removes it on any early return or
-  panic, unless it was renamed into place). If the rename fails after the original went to the
-  bin, the error says to restore it from there. A removal that matches no member (the archive changed since it was
+  panic, unless it was renamed into place). Once the original has gone to the bin, the new copy is never removed: the
+  rename is tried 5 times, 200 ms apart (an antivirus or indexer briefly holding the file is the usual cause), and if
+  it still fails the copy is kept and the error gives its full path so it can be renamed by hand ("…: the new copy
+  could not be put in its place (…); it was kept as <temp path>; the original is in the Recycle Bin"). The bin's name
+  comes from the plan (`delete::bin_name`); on targets without a bin, where the original is deleted for good, the
+  error leaves that last part out. A removal that matches no member (the archive changed since it was
   indexed) is an error, and that archive is left alone.
 - **RAR:** anything whose real path goes *into* a RAR, at any depth, is refused before anything is touched, naming the
   item and the RAR ("… is inside the RAR archive Pack.rar: files inside RAR archives can't be deleted"). A RAR on

@@ -11,7 +11,8 @@
 //!
 //! `replace_archive` writes the new archive next to the old one, verifies it, moves the original
 //! to the recycle bin and renames the new one into its place, so the original is never touched
-//! until a complete, verified copy exists.
+//! until a complete, verified copy exists, and that copy is never removed once the original is
+//! gone.
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -251,8 +252,8 @@ fn temp_beside(path: &Path) -> Result<(PathBuf, File), ScanError> {
     }
 }
 
-/// Removes the temp file when dropped (an error return or a panic unwinding), unless it was
-/// moved into place.
+/// Removes the temp file when dropped (an error return or a panic unwinding), unless `placed`:
+/// it was moved into place, or the original is gone and it must be kept.
 struct TempGuard {
     path: PathBuf,
     placed: bool,
@@ -266,11 +267,38 @@ impl Drop for TempGuard {
     }
 }
 
+/// How often, and how far apart, the rename into place is tried: an antivirus or indexer that
+/// briefly holds the file is the usual cause of a failure on Windows.
+const RENAME_TRIES: u32 = 5;
+const RENAME_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Rename `from` to `to`, trying again a few times on failure.
+fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 1;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(_) if tries < RENAME_TRIES => {
+                tries += 1;
+                std::thread::sleep(RENAME_PAUSE);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Write a new copy of `path` (resolving `edit`), verify it, then hand the original to `bin`
-/// (the recycle bin) and move the copy into its place. On any failure before the original is
-/// handed over, the original is untouched and the temp file is removed; the error says so. The
-/// temp file is removed on a panic too.
-pub fn replace_archive(path: &Path, edit: &Edit, bin: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+/// and move the copy into its place. On any failure before the original is handed over, the
+/// original is untouched and the temp file is removed; the error says so. The temp file is
+/// removed on a panic too. If the copy can't be moved into place after the original was handed
+/// over, the copy is kept and the error names it; `bin_name` ("Recycle Bin", "Trash", `None`
+/// where `bin` deletes for good) says where the original went.
+pub fn replace_archive(
+    path: &Path,
+    edit: &Edit,
+    bin_name: Option<&str>,
+    bin: &mut dyn FnMut(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     let shown = path.display().to_string();
     let ext = names::ext(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     if !can_rewrite(&ext) {
@@ -294,10 +322,17 @@ pub fn replace_archive(path: &Path, edit: &Edit, bin: &mut dyn FnMut(&Path) -> R
     if let Err(e) = bin(path) {
         return Err(format!("{shown}: {e}; the archive was not changed"));
     }
-    if let Err(e) = std::fs::rename(&temp, path) {
-        let bin = if cfg!(target_os = "macos") { "Trash" } else { "Recycle Bin" };
-        return Err(format!("{shown} went to the {bin}, but the new copy could not be put in its place ({e}); restore it from the {bin}"));
-    }
+    // from here on the verified copy is the only one left outside the bin: keep it whatever happens
     guard.placed = true;
+    if let Err(e) = rename_retrying(&temp, path) {
+        let original = match bin_name {
+            Some(b) => format!("; the original is in the {b}"),
+            None => String::new(),
+        };
+        return Err(format!(
+            "{shown}: the new copy could not be put in its place ({e}); it was kept as {}{original}",
+            temp.display()
+        ));
+    }
     Ok(())
 }
