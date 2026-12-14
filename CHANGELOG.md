@@ -1,3 +1,22 @@
+## v2.0.0 (2026-12-14)
+
+### BREAKING CHANGE
+
+- the Models view and its toggle are removed; the app
+always shows the Files view.
+
+### Feat
+
+- delete files, folders and archive members to the recycle bin
+- remove the Models view and always show the Files view
+
+### Fix
+
+- keep the rewritten archive when it can't be renamed into place after the original went to the bin
+- delete refuses folders holding a library root and takes every volume of a split RAR
+- delete keeps sibling folders with a ! and survives a panic per item
+- reveal stops at the first non-zip archive so Explorer never opens inside a RAR or 7z
+
 ## v1.7.0 (2026-12-13)
 
 ### Feat
