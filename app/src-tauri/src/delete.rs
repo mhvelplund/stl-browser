@@ -166,6 +166,45 @@ fn disk_size(p: &Path) -> u64 {
     total
 }
 
+/// Whether the path on disk `path` is `dir` or lies below it, ignoring case and the kind of
+/// separator (as roots are compared when they are added).
+fn holds(dir: &str, path: &str) -> bool {
+    let key = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let (d, p) = (key(dir), key(path));
+    p == d || p.starts_with(&format!("{d}\\"))
+}
+
+/// The paths of the folders added to the library.
+fn root_paths(state: &AppState) -> Result<Vec<String>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let mut st = conn.prepare("SELECT path FROM roots").map_err(|e| e.to_string())?;
+    let rows = st.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// The other volumes of a multi-part RAR whose first volume is `p`, in volume order: the
+/// files beside it with the same name and `.partN.rar` (any padding and case). Discovery skips
+/// them, so they go with the first one.
+fn rar_volumes(p: &Path) -> Vec<PathBuf> {
+    let Some(name) = p.file_name().map(|n| n.to_string_lossy()) else { return vec![] };
+    let Some((base, 1)) = names::rar_volume(&name) else { return vec![] };
+    let base = base.to_lowercase();
+    let Some(Ok(rd)) = p.parent().map(std::fs::read_dir) else { return vec![] };
+    let mut out: Vec<(u32, PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            match names::rar_volume(&n) {
+                Some((b, v)) if v != 1 && b.to_lowercase() == base => Some((v, e.path())),
+                _ => None,
+            }
+        })
+        .collect();
+    out.sort();
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
 /// The indexed sizes of the files at or below `id`.
 fn tree_size(t: &Tree, id: NodeId) -> u64 {
     let mut seen = std::collections::HashSet::new();
@@ -191,8 +230,9 @@ fn rewritten(base: &str, edit: &Edit, out: &mut Vec<String>) {
 }
 
 /// Plan the delete of `targets`: resolve them, split their real paths and refuse anything that
-/// can't be done, before anything is touched.
-pub fn build(views: &Views, targets: &[Target]) -> Result<Planned, String> {
+/// can't be done, before anything is touched. `roots` are the folders added to the library: a
+/// folder that is one or holds one is refused (an inner root also shows as a folder).
+pub fn build(views: &Views, roots: &[String], targets: &[Target]) -> Result<Planned, String> {
     if targets.is_empty() {
         return Err("nothing to delete".into());
     }
@@ -201,8 +241,9 @@ pub fn build(views: &Views, targets: &[Target]) -> Result<Planned, String> {
     let mut items = Vec::new();
     let mut merged = Vec::new();
     let mut all: Vec<String> = Vec::new();
-    // which item each real path belongs to, for its name in a refusal and its size
-    let mut owner: Vec<(String, NodeId)> = Vec::new();
+    // which item (node and place in `items`) each real path belongs to, for its name in a
+    // refusal, its size and the RAR volumes that go with it
+    let mut owner: Vec<(String, NodeId, usize)> = Vec::new();
     for &id in &ids {
         let node = &t.nodes[id];
         if matches!(node.kind, NodeKind::Root | NodeKind::Volume) {
@@ -216,7 +257,7 @@ pub fn build(views: &Views, targets: &[Target]) -> Result<Planned, String> {
             merged.push(Merged { name: node.name.clone(), folders: real.len() });
         }
         for r in &real {
-            owner.push((r.clone(), id));
+            owner.push((r.clone(), id, items.len()));
         }
         all.extend(real.iter().cloned());
         items.push(DeleteItem { name: node.name.clone(), real });
@@ -227,16 +268,28 @@ pub fn build(views: &Views, targets: &[Target]) -> Result<Planned, String> {
     let mut size = 0;
     let mut sized: Vec<NodeId> = Vec::new();
     for r in &kept {
-        let id = owner.iter().find(|(o, _)| o == r).map(|(_, id)| *id).unwrap_or(0);
+        let (id, item) = owner.iter().find(|(o, ..)| o == r).map(|(_, id, i)| (*id, *i)).unwrap_or((0, 0));
         let name = &t.nodes[id].name;
         match classify(r, name)? {
             Action::Disk(p) => {
+                if let Some(root) = roots.iter().find(|root| holds(&p, root)) {
+                    return Err(if holds(root, &p) {
+                        format!("{name} is a folder added to the library; it can't be deleted here")
+                    } else {
+                        format!("{name} holds {root}, a folder added to the library; it can't be deleted here")
+                    });
+                }
                 let p = PathBuf::from(p);
                 if std::fs::symlink_metadata(&p).is_err() {
                     return Err(format!("{} no longer exists; rescan the folder", p.display()));
                 }
                 size += disk_size(&p);
-                disk.push(p);
+                disk.push(p.clone());
+                for v in rar_volumes(&p) {
+                    size += disk_size(&v);
+                    items[item].real.push(v.display().to_string());
+                    disk.push(v);
+                }
             }
             Action::Member { archive, inner } => {
                 let p = PathBuf::from(&archive);
@@ -279,7 +332,7 @@ fn not_busy(state: &AppState) -> Result<(), String> {
 /// What the confirmation shows for `targets`, or why they can't be deleted.
 pub fn delete_plan_impl(state: &AppState, targets: &[Target]) -> Result<DeletePlan, String> {
     not_busy(state)?;
-    Ok(build(&*state.views()?, targets)?.plan)
+    Ok(build(&*state.views()?, &root_paths(state)?, targets)?.plan)
 }
 
 /// Run a planned delete: disk items to `bin`, archives rewritten (their originals to `bin`).
@@ -335,7 +388,7 @@ pub fn delete_items_impl(
         return Err(EXTRACT_RUNNING.into());
     }
     let guard = state.try_begin_index().ok_or(INDEX_BUSY)?;
-    let planned = build(&*state.views()?, targets)?;
+    let planned = build(&*state.views()?, &root_paths(state)?, targets)?;
     // a panic is caught per item inside
     let done = execute(&planned, bin);
     Ok((done, guard, rescan_scope(&planned)))
@@ -686,6 +739,87 @@ mod tests {
             archives: vec![(PathBuf::from(r"D:\x\Coll\Orc\k.zip"), Edit::default()), (PathBuf::from(r"D:\y\k.7z"), Edit::default())],
         };
         assert_eq!(rescan_scope(&p), [PathBuf::from(r"D:\x\Coll"), PathBuf::from(r"D:\y\k.7z")]);
+    }
+
+    #[test]
+    fn holds_is_boundary_aware_and_ignores_case() {
+        assert!(holds(r"D:\Lib\Coll", r"D:\Lib\Coll"));
+        assert!(holds(r"D:\Lib\Coll", r"d:\lib\coll\"));
+        assert!(holds(r"D:\Lib\Coll", r"D:\Lib\Coll\x"));
+        assert!(holds(r"D:\Lib", r"D:/Lib/Coll/x"));
+        assert!(holds(r"D:\", r"D:\Lib"));
+        assert!(!holds(r"D:\Lib\Coll", r"D:\Lib\Collection"));
+        assert!(!holds(r"D:\Lib\Coll\x", r"D:\Lib\Coll"));
+        assert!(holds("/lib/coll", "/lib/coll/x"));
+        assert!(!holds("/lib/coll", "/lib/collection"));
+    }
+
+    /// `library`, with `<dir>/lib/Vol/<inner>` added as a second root.
+    fn with_inner_root(dir: &Path, inner: &str) -> AppState {
+        drop(library(dir));
+        let home = dir.join("home");
+        let mut conn = stl_index::db::open(&home.join("index.db")).unwrap();
+        stl_index::scanstore::add_root(&conn, &dir.join("lib/Vol").join(inner)).unwrap();
+        stl_index::resolvestore::index_all(&mut conn, &stl_scan::nested::ListOptions::default(), &mut |_| {}).unwrap();
+        drop(conn);
+        AppState::open(home).unwrap()
+    }
+
+    #[test]
+    fn a_folder_that_is_or_holds_an_inner_root_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = with_inner_root(dir.path(), "Coll/Orc");
+        // the inner root itself, seen as a folder of the outer volume
+        let e = delete_plan_impl(&state, &[tg(&["vol", "coll"], "orc")]).unwrap_err();
+        assert!(e.contains("orc") && e.contains("added to the library"), "{e}");
+        // a folder above it
+        let e = delete_plan_impl(&state, &[tg(&["vol"], "coll")]).unwrap_err();
+        assert!(e.contains("coll") && e.contains("Orc"), "{e}");
+        assert!(delete_items_impl(&state, &[tg(&["vol"], "coll")], &mut |_: &Path| -> Result<(), String> { panic!("nothing goes to the bin") }).is_err());
+        assert!(dir.path().join("lib/Vol/Coll/Orc/orc.stl").exists());
+        // a sibling folder and a file inside the inner root are fine
+        assert!(delete_plan_impl(&state, &[tg(&["vol", "coll"], "elf")]).is_ok());
+        assert!(delete_plan_impl(&state, &[tg(&["vol", "coll", "orc"], "orc.stl")]).is_ok());
+    }
+
+    #[test]
+    fn a_folder_named_like_an_inner_root_but_longer_is_not_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("lib/Vol/Coll/Or")).unwrap();
+        std::fs::write(dir.path().join("lib/Vol/Coll/Or/or.stl"), b"r").unwrap();
+        let state = with_inner_root(dir.path(), "Coll/Or");
+        assert!(delete_plan_impl(&state, &[tg(&["vol", "coll"], "orc")]).is_ok());
+    }
+
+    #[test]
+    fn deleting_a_split_rar_takes_every_volume() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = library_of(
+            dir.path(),
+            &[
+                ("Coll/Kit.part01.rar", b"11"),
+                ("Coll/Kit.part02.rar", b"222"),
+                ("Coll/kit.PART3.rar", b"3333"),
+                ("Coll/Kit.part02.rar.txt", b"x"),
+                ("Coll/Kitten.part02.rar", b"y"),
+                ("Coll/Other.part1.rar", b"o"),
+                ("Coll/Other.part2.rar", b"oo"),
+            ],
+        );
+        let l = names(&state, &["vol", "coll"]);
+        let kit = l.iter().find(|n| n.to_lowercase().starts_with("kit") && !n.to_lowercase().starts_with("kitten")).cloned().unwrap_or_else(|| panic!("{l:?}"));
+        let t = [tg(&["vol", "coll"], &kit)];
+        let p = delete_plan_impl(&state, &t).unwrap();
+        let real: Vec<String> = p.items[0].real.iter().map(|r| r.rsplit(['\\', '/']).next().unwrap().to_string()).collect();
+        assert_eq!(real, ["Kit.part01.rar", "Kit.part02.rar", "kit.PART3.rar"]);
+        assert_eq!(p.size, 2 + 3 + 4);
+        let bin = dir.path().join("bin");
+        let (done, _g, _) = delete_items_impl(&state, &t, &mut fake_bin(bin.clone())).unwrap();
+        assert_eq!((done.deleted, done.total, done.errors.len()), (3, 3, 0), "{:?}", done.errors);
+        let mut left: Vec<String> = std::fs::read_dir(dir.path().join("lib/Vol/Coll")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["Kit.part02.rar.txt", "Kitten.part02.rar", "Other.part1.rar", "Other.part2.rar"]);
+        assert_eq!(std::fs::read_dir(&bin).unwrap().count(), 3);
     }
 
     /// Moves a temp file to the real recycle bin. Run by hand:

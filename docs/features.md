@@ -376,11 +376,19 @@ after one confirmation for the whole set (`delete.rs`, commands `delete_plan` an
   item and the RAR ("… is inside the RAR archive Pack.rar: files inside RAR archives can't be deleted"). A RAR on
   disk is deleted whole, and a RAR nested in a zip or 7z is removed as a member of it. Other archive kinds are refused
   the same way.
+- **Multi-part RAR:** discovery skips the continuation volumes (`.partN.rar`, N ≠ 1), so a split RAR shows as its first
+  volume only. Deleting that one also takes the other volumes beside it with the same name (`names::rar_volume`: any
+  padding, case ignored; `Kit.part01.rar` brings `Kit.part02.rar` and `kit.PART3.rar`, not `Kitten.part02.rar`). They
+  join the item's real paths, so the confirmation names them, and the size, and each goes to the bin as a disk item.
 - **Locked archives** are deleted whole: on disk, or as a member of an unlocked zip or 7z. A member is removed or kept
   by its name only, so a locked archive is never opened or decrypted.
-- **Library folders** (volumes, the added roots) can't be deleted; the plan is refused.
+- **Library folders** (volumes, the added roots) can't be deleted; the plan is refused. A root inside another root
+  also shows as an ordinary folder of the outer volume (see Overlapping roots), so any path on disk that is a root
+  from the `roots` table, or holds one, is refused too, naming the folder ("… holds <root>, a folder added to the
+  library"). The check (`delete::holds`) ignores case and the separator and stops at a name boundary: `D:\Lib\Coll`
+  holds `D:\Lib\Coll\x` but not `D:\Lib\Collection`.
 - **Plan first:** `delete_plan` resolves the targets, splits the real paths and checks everything (RAR, missing files,
-  volumes) without touching anything. It is what the confirmation shows: the items with their real paths, the total
+  volumes and roots) without touching anything. It is what the confirmation shows: the items with their real paths, the total
   size (files, folders and archives on disk as they are on disk, archive members by their unpacked size), each archive
   that will be rewritten (every nested level by its real path), the merged folders, and where things go (`bin`).
   `delete_items` plans again from the current tree, so nothing runs if the plan fails.

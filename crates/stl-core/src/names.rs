@@ -547,7 +547,15 @@ pub fn archive_stem(file_name: &str) -> String {
 
 /// `x.part2.rar`, `x.part03.rar`…: continuation volumes of a multi-part RAR, not sources of their own.
 pub fn is_secondary_rar_volume(file_name: &str) -> bool {
-    PART_VOLUME.captures(file_name).is_some_and(|c| c[1].parse::<u32>().is_ok_and(|n| n != 1))
+    rar_volume(file_name).is_some_and(|(_, n)| n != 1)
+}
+
+/// `x.part02.rar` → `("x", 2)`: the name before `.partN` and the volume number of a multi-part
+/// RAR, any padding and case.
+pub fn rar_volume(file_name: &str) -> Option<(&str, u32)> {
+    let c = PART_VOLUME.captures(file_name)?;
+    let n = c[1].parse().ok()?;
+    Some((&file_name[..c.get(0)?.start()], n))
 }
 
 #[cfg(test)]
@@ -604,5 +612,9 @@ mod tests {
         assert!(!is_secondary_rar_volume("Kit.part1.rar"));
         assert!(!is_secondary_rar_volume("Kit.part001.rar"));
         assert!(!is_secondary_rar_volume("Kit.rar"));
+        assert_eq!(rar_volume("My Kit.part003.RAR"), Some(("My Kit", 3)));
+        assert_eq!(rar_volume("Kit.PART1.rar"), Some(("Kit", 1)));
+        assert_eq!(rar_volume("Kit.rar"), None);
+        assert_eq!(rar_volume("Kit.part2.rar.txt"), None);
     }
 }

@@ -132,6 +132,8 @@ when a review defers them.
 ## Delete
 
 - **Files inside RAR archives can't be deleted** (there is no RAR writer); they are refused up front. A whole RAR can.
+- **Old-style split RARs** (`Kit.rar` + `Kit.r00`, `Kit.r01`…) are not known to discovery (only `.partN.rar` volumes
+  are), so deleting `Kit.rar` leaves the `.rNN` volumes on disk.
 - **Rewriting a 7z re-encodes everything kept**, one pass, LZMA2, not solid: slow for a big archive, the result can be
   bigger than the original, and the original's compression settings and solid blocks are not kept. ZIPs are copied
   raw.
