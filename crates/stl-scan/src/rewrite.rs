@@ -251,9 +251,25 @@ fn temp_beside(path: &Path) -> Result<(PathBuf, File), ScanError> {
     }
 }
 
+/// Removes the temp file when dropped (an error return or a panic unwinding), unless it was
+/// moved into place.
+struct TempGuard {
+    path: PathBuf,
+    placed: bool,
+}
+
+impl Drop for TempGuard {
+    fn drop(&mut self) {
+        if !self.placed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Write a new copy of `path` (resolving `edit`), verify it, then hand the original to `bin`
 /// (the recycle bin) and move the copy into its place. On any failure before the original is
-/// handed over, the original is untouched and the temp file is removed; the error says so.
+/// handed over, the original is untouched and the temp file is removed; the error says so. The
+/// temp file is removed on a panic too.
 pub fn replace_archive(path: &Path, edit: &Edit, bin: &mut dyn FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
     let shown = path.display().to_string();
     let ext = names::ext(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
@@ -261,6 +277,10 @@ pub fn replace_archive(path: &Path, edit: &Edit, bin: &mut dyn FnMut(&Path) -> R
         return Err(format!("{shown}: can't change the inside of a '{ext}' archive"));
     }
     let (temp, file) = temp_beside(path).map_err(|e| format!("{shown}: {e}"))?;
+    // `file` moves into `rewrite`, so it is closed (even when unwinding) before the guard removes
+    // the temp (Windows can't remove an open file)
+    let mut guard = TempGuard { path: temp, placed: false };
+    let temp = guard.path.clone();
     let built = (|| -> Result<(), ScanError> {
         let (mut file, kept) = rewrite(&ArchiveInput::Path(path.to_path_buf()), &ext, edit, file)?;
         file.flush()?;
@@ -269,17 +289,15 @@ pub fn replace_archive(path: &Path, edit: &Edit, bin: &mut dyn FnMut(&Path) -> R
         verify(&temp, &ext, kept)
     })();
     if let Err(e) = built {
-        let _ = std::fs::remove_file(&temp);
         return Err(format!("{shown}: {e}; the archive was not changed"));
     }
     if let Err(e) = bin(path) {
-        let _ = std::fs::remove_file(&temp);
         return Err(format!("{shown}: {e}; the archive was not changed"));
     }
     if let Err(e) = std::fs::rename(&temp, path) {
-        let _ = std::fs::remove_file(&temp);
         let bin = if cfg!(target_os = "macos") { "Trash" } else { "Recycle Bin" };
         return Err(format!("{shown} went to the {bin}, but the new copy could not be put in its place ({e}); restore it from the {bin}"));
     }
+    guard.placed = true;
     Ok(())
 }

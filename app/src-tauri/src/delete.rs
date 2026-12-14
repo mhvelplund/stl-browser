@@ -133,9 +133,16 @@ pub fn dedupe(reals: &[String]) -> Vec<String> {
     let keys: Vec<String> = out.iter().map(|o| key(o)).collect();
     out.into_iter()
         .zip(keys.iter())
-        .filter(|(_, k)| !keys.iter().any(|o| o != *k && k.strip_prefix(o.as_str()).is_some_and(|rest| rest.starts_with(['\\', '/', '!']))))
+        .filter(|(_, k)| !keys.iter().any(|o| o != *k && inside(k, o)))
         .map(|(r, _)| r)
         .collect()
+}
+
+/// Whether the compare key `k` lies inside `o`: below a folder, or in an archive (a `!` counts
+/// only after an archive name, as in `segments`; elsewhere it is part of a name).
+fn inside(k: &str, o: &str) -> bool {
+    let Some(rest) = k.strip_prefix(o) else { return false };
+    rest.starts_with(['\\', '/']) || (rest.starts_with('!') && names::kind_of(names::basename(o)) == names::Kind::Archive)
 }
 
 /// The size of a file, or of everything in a folder, on disk (0 when unreadable).
@@ -276,25 +283,36 @@ pub fn delete_plan_impl(state: &AppState, targets: &[Target]) -> Result<DeletePl
 }
 
 /// Run a planned delete: disk items to `bin`, archives rewritten (their originals to `bin`).
-/// A failure is reported and the rest still runs; each archive is all or nothing.
+/// A failure is reported and the rest still runs; each archive is all or nothing. A panic (an
+/// archive parser's, say) fails only the disk item or archive it happened in.
 pub fn execute(p: &Planned, bin: &mut dyn FnMut(&Path) -> Result<(), String>) -> DeleteDone {
     let mut done = DeleteDone { items: p.plan.items.len(), ..Default::default() };
     for d in &p.disk {
         done.total += 1;
-        match bin(d) {
-            Ok(()) => done.deleted += 1,
-            Err(e) => done.errors.push(format!("{}: {e}", d.display())),
+        match caught(|| bin(d)) {
+            Some(Ok(())) => done.deleted += 1,
+            Some(Err(e)) => done.errors.push(format!("{}: {e}", d.display())),
+            None => done.errors.push(format!("{}: {INTERNAL}", d.display())),
         }
     }
     for (a, edit) in &p.archives {
         let n = edit.len();
         done.total += n;
-        match replace_archive(a, edit, bin) {
-            Ok(()) => done.deleted += n,
-            Err(e) => done.errors.push(e),
+        match caught(|| replace_archive(a, edit, bin)) {
+            Some(Ok(())) => done.deleted += n,
+            // replace_archive's own errors name the archive
+            Some(Err(e)) => done.errors.push(e),
+            None => done.errors.push(format!("{}: {INTERNAL}", a.display())),
         }
     }
     done
+}
+
+const INTERNAL: &str = "internal error";
+
+/// Run `f`; `None` when it panicked.
+fn caught<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
 /// What to rescan after a delete: the folders that held deleted disk items and the rewritten
@@ -318,8 +336,8 @@ pub fn delete_items_impl(
     }
     let guard = state.try_begin_index().ok_or(INDEX_BUSY)?;
     let planned = build(&*state.views()?, targets)?;
-    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute(&planned, bin)))
-        .unwrap_or_else(|_| DeleteDone { items: targets.len(), errors: vec!["internal error".into()], ..Default::default() });
+    // a panic is caught per item inside
+    let done = execute(&planned, bin);
     Ok((done, guard, rescan_scope(&planned)))
 }
 
@@ -475,6 +493,29 @@ mod tests {
     }
 
     #[test]
+    fn dedupe_treats_a_bang_as_a_boundary_only_after_an_archive() {
+        // sibling folders on disk, one with a `!` in its name
+        let r = dedupe(&v(&[r"D:\x\Grove", r"D:\x\Grove!extra"]));
+        assert_eq!(r, v(&[r"D:\x\Grove", r"D:\x\Grove!extra"]));
+        // and a folder inside an archive named like that
+        let r = dedupe(&v(&[r"D:\x\k.zip!Grove", r"D:\x\k.zip!Grove!extra"]));
+        assert_eq!(r, v(&[r"D:\x\k.zip!Grove", r"D:\x\k.zip!Grove!extra"]));
+        // after an archive (on disk or nested) the `!` is a boundary
+        let r = dedupe(&v(&[r"D:\x\k.zip!in.7z!a.stl", r"D:\x\k.zip!in.7z", r"D:\x\Kit.ZIP!b.stl", r"D:\x\kit.zip"]));
+        assert_eq!(r, v(&[r"D:\x\k.zip!in.7z", r"D:\x\kit.zip"]));
+    }
+
+    #[test]
+    fn the_scope_keeps_a_sibling_folder_with_a_bang() {
+        let p = Planned {
+            plan: DeletePlan { items: vec![], size: 0, archives: vec![], merged: vec![], bin: None },
+            disk: vec![PathBuf::from(r"D:\x\Grove\a.stl"), PathBuf::from(r"D:\x\Grove!extra\b.stl")],
+            archives: vec![],
+        };
+        assert_eq!(rescan_scope(&p), [PathBuf::from(r"D:\x\Grove"), PathBuf::from(r"D:\x\Grove!extra")]);
+    }
+
+    #[test]
     fn plan_of_files_and_folders_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let state = library(dir.path());
@@ -534,6 +575,35 @@ mod tests {
         assert_eq!((done.deleted, done.total), (1, 2));
         assert!(done.errors[0].contains("locked by another app"), "{:?}", done.errors);
         assert!(dir.path().join("lib/Vol/Coll/Orc/orc.stl").exists());
+    }
+
+    #[test]
+    fn a_panic_fails_only_its_own_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let kit = zip(&[("a.stl", b"a"), ("b.stl", b"b")]);
+        let other = zip(&[("c.stl", b"c"), ("d.stl", b"d")]);
+        let state = library_of(dir.path(), &[("Coll/Kit.zip", &kit), ("Coll/Other.zip", &other), ("Coll/x.stl", b"x"), ("Coll/y.stl", b"y")]);
+        let t = [tg(&["vol", "coll"], "x.stl"), tg(&["vol", "coll"], "y.stl"), tg(&["vol", "coll", "kit"], "a.stl"), tg(&["vol", "coll", "other"], "c.stl")];
+        let (done, _g, _) = delete_items_impl(&state, &t, &mut |p: &Path| {
+            let n = p.file_name().unwrap().to_string_lossy().into_owned();
+            if n == "x.stl" || n == "Kit.zip" {
+                panic!("bin blew up on {n}");
+            }
+            std::fs::remove_file(p).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!((done.items, done.deleted, done.total), (4, 2, 4), "{:?}", done.errors);
+        assert_eq!(done.errors.len(), 2, "{:?}", done.errors);
+        assert!(done.errors[0].contains("x.stl") && done.errors[1].contains("Kit.zip"), "{:?}", done.errors);
+        let coll = dir.path().join("lib/Vol/Coll");
+        assert!(coll.join("x.stl").exists() && !coll.join("y.stl").exists());
+        assert_eq!(std::fs::read(coll.join("Kit.zip")).unwrap(), kit);
+        let rewritten = zip::ZipArchive::new(std::fs::File::open(coll.join("Other.zip")).unwrap()).unwrap();
+        assert_eq!(rewritten.file_names().map(|n| n.unwrap().into_owned()).collect::<Vec<_>>(), ["d.stl"]);
+        // no temp copy is left beside the archives
+        let mut left: Vec<String> = std::fs::read_dir(&coll).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["Kit.zip", "Other.zip", "x.stl"]);
     }
 
     #[test]

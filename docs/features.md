@@ -348,8 +348,9 @@ after one confirmation for the whole set (`delete.rs`, commands `delete_plan` an
   another target is dropped), so search and duplicate hits from many folders go together. Locked archives are
   targets like any other item.
 - **Real paths:** each item's real paths are what is deleted. A merged folder (names that differ only in case) stands
-  for all of its real paths, and all of them go. Real paths are deduplicated, and one inside another is dropped. The
-  part on disk is compared without case (as Windows and macOS do), the paths inside an archive with case (`Orc/` and
+  for all of its real paths, and all of them go. Real paths are deduplicated, and one inside another is dropped
+  (`delete::dedupe`, also used for the rescan scope): inside means below a `\` or `/`, or below a `!` that follows an
+  archive name, so sibling folders `Grove` and `Grove!extra` are both kept. The part on disk is compared without case (as Windows and macOS do), the paths inside an archive with case (`Orc/` and
   `orc/` are two folders in a zip).
 - **Split at archive boundaries** (`browse::segments`, shared with Reveal): a real path with no `!` boundary is a file,
   folder or whole archive on disk. Otherwise it is a member (file, folder, or nested archive) of the archive on disk,
@@ -367,7 +368,8 @@ after one confirmation for the whole set (`delete.rs`, commands `delete_plan` an
 - **Atomic replace** (`rewrite::replace_archive`): the new archive is written to `.<name>.stl-browser-<pid>-<n>.part`
   in the same folder, flushed to disk and verified (it opens and lists the expected number of files). Only then does
   the original go to the bin, and the new file is renamed into its place. If building or verifying fails, or the bin
-  refuses, the original is untouched and the temp file is removed. If the rename fails after the original went to the
+  refuses, the original is untouched and the temp file is removed (a drop guard removes it on any early return or
+  panic, unless it was renamed into place). If the rename fails after the original went to the
   bin, the error says to restore it from there. A removal that matches no member (the archive changed since it was
   indexed) is an error, and that archive is left alone.
 - **RAR:** anything whose real path goes *into* a RAR, at any depth, is refused before anything is touched, naming the
@@ -384,7 +386,9 @@ after one confirmation for the whole set (`delete.rs`, commands `delete_plan` an
   `delete_items` plans again from the current tree, so nothing runs if the plan fails.
 - **Busy:** refused while an index run or an extraction is busy (the menu entry is left out then). `delete_items`
   claims the index guard (`try_begin_index`) for the whole delete, so no run can start in between.
-- **Errors:** each disk item and each archive succeeds or fails on its own; the rest still go.
+- **Errors:** each disk item and each archive succeeds or fails on its own; the rest still go. A panic (in an archive
+  parser, say) is caught per disk item and per archive and becomes "<path>: internal error" for that one only, so the
+  counts stay right.
   `DeleteDone { items, deleted, total, errors }` counts real paths. The status bar shows "Deleted N items", or
   "Deleted k of n · <first error>" / "Could not delete: <error>".
 - **Rescan:** under the same guard, a scoped index run (`indexer::start_index_with`) over the folders that held deleted

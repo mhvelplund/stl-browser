@@ -155,6 +155,20 @@ fn a_failing_bin_leaves_the_original_and_no_temp_file() {
 }
 
 #[test]
+fn a_panic_while_replacing_leaves_no_temp_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = common::zip(&[("a.stl", b"a"), ("b.stl", b"b")]);
+    let p = common::write(dir.path(), "k.zip", &bytes);
+    // the temp copy is written and verified by the time the bin is called
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        replace_archive(&p, &edit(&[&["a.stl"]]), &mut |_: &Path| -> Result<(), String> { panic!("bin blew up") })
+    }));
+    assert!(r.is_err());
+    assert_eq!(std::fs::read(&p).unwrap(), bytes);
+    assert!(leftovers(dir.path(), &["k.zip"]).is_empty(), "{:?}", leftovers(dir.path(), &["k.zip"]));
+}
+
+#[test]
 fn a_stale_target_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let bytes = common::nested_fixture();
