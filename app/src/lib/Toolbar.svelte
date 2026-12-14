@@ -1,16 +1,12 @@
 <script lang="ts">
-  import type { View } from "./api";
-  import { MODELS_TIP } from "./dupes";
   import { crumbs, type Nav } from "./nav";
 
   let {
     nav,
-    view,
     busy,
     onBack,
     onUp,
     onCrumb,
-    onView,
     onAdd,
     onRescan,
     showHidden,
@@ -18,18 +14,15 @@
     searching,
     onSearch,
     dupes,
-    dupesOff,
     onDupes,
     tagsOpen,
     onTags,
   }: {
     nav: Nav;
-    view: View;
     busy: boolean;
     onBack: () => void;
     onUp: () => void;
     onCrumb: (path: string[]) => void;
-    onView: (v: View) => void;
     onAdd: () => void;
     onRescan: () => void;
     /** Hidden items are listed (dimmed) instead of left out. */
@@ -39,16 +32,12 @@
     onSearch: () => void;
     /** Duplicate archives are shown. */
     dupes: boolean;
-    /** Find duplicates isn't available (the Models view). */
-    dupesOff: boolean;
     onDupes: () => void;
     tagsOpen: boolean;
     onTags: () => void;
   } = $props();
 
   const trail = $derived(crumbs(nav.path));
-  const other: View = $derived(view === "models" ? "files" : "models");
-  const toggleLabel = $derived(`Switch to ${other === "models" ? "Models" : "Files"}?`);
   let bar: HTMLElement | undefined = $state();
 
   // keep the current folder in view when the path is longer than the bar
@@ -80,18 +69,6 @@
     {/each}
   </nav>
   <div class="group">
-    <!-- shows the view it switches to: a box for Models, a page for Files -->
-    <button type="button" class="btn icon" aria-label={toggleLabel} title={toggleLabel} onclick={() => onView(other)}>
-      {#if other === "models"}
-        <svg width="16" height="16" viewBox="0 0 26 26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">
-          <path d="M13 2 23 7.5v11L13 24 3 18.5v-11z" /><path d="M3 7.5 13 13l10-5.5M13 13v11" />
-        </svg>
-      {:else}
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="2.5" y="2" width="11" height="12" rx="1" /><path d="M5 5.5h6M5 8h6M5 10.5h6" />
-        </svg>
-      {/if}
-    </button>
     <!-- an eye while hidden items are shown, a struck-through eye while they are left out -->
     <button
       type="button"
@@ -115,10 +92,9 @@
       type="button"
       class="btn icon"
       class:on={dupes}
-      disabled={dupesOff}
       aria-label="Find duplicates"
       aria-pressed={dupes}
-      title={dupesOff ? MODELS_TIP : "Find duplicate archives in this folder"}
+      title="Find duplicate archives in this folder"
       onclick={onDupes}
     >
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">

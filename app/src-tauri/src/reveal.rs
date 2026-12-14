@@ -8,7 +8,7 @@
 use stl_core::names::{Kind, kind_of};
 use stl_core::vtree::NodeId;
 
-use crate::browse::{Target, View, Views};
+use crate::browse::{Target, Views};
 use crate::export::nodes_for;
 use crate::state::AppState;
 
@@ -72,12 +72,12 @@ pub fn reveal_targets(reals: &[String]) -> Vec<Vec<String>> {
     out
 }
 
-/// The real paths of the item `name` in the folder at `path` of `view`: one, or several for a
+/// The real paths of the item `name` in the folder at `path`: one, or several for a
 /// merged folder.
-pub fn real_paths(views: &Views, view: View, path: &[String], name: &str) -> Result<Vec<String>, String> {
-    let ids: Vec<NodeId> = nodes_for(views, view, &[Target { path: path.to_vec(), name: name.to_string() }])?;
+pub fn real_paths(views: &Views, path: &[String], name: &str) -> Result<Vec<String>, String> {
+    let ids: Vec<NodeId> = nodes_for(views, &[Target { path: path.to_vec(), name: name.to_string() }])?;
     let id = ids.first().ok_or_else(|| format!("{name} no longer exists"))?;
-    let real = &views.get(view).tree.nodes[*id].real;
+    let real = &views.files.tree.nodes[*id].real;
     if real.iter().all(|r| r.is_empty()) {
         return Err(format!("{name} has no place on disk"));
     }
@@ -167,11 +167,11 @@ mod platform {
     }
 }
 
-/// Reveal the item `name` (in the folder at `path` of `view`) in the OS file manager: one window
+/// Reveal the item `name` (in the folder at `path`) in the OS file manager: one window
 /// per real path of the item.
 #[tauri::command(async)]
-pub fn reveal(state: tauri::State<'_, AppState>, view: View, path: Vec<String>, name: String) -> Result<(), String> {
-    let reals = real_paths(&*state.views()?, view, &path, &name)?;
+pub fn reveal(state: tauri::State<'_, AppState>, path: Vec<String>, name: String) -> Result<(), String> {
+    let reals = real_paths(&*state.views()?, &path, &name)?;
     #[cfg(not(windows))]
     let targets = {
         // the same file on disk may be behind several paths inside archives: one window each is noise
@@ -265,23 +265,13 @@ mod tests {
         let state = library(dir.path());
         let views = state.views().unwrap();
         let p = v(&["vol", "coll", "orc"]);
-        let r = real_paths(&views, View::Files, &p, "orc.stl").unwrap();
+        let r = real_paths(&views, &p, "orc.stl").unwrap();
         assert_eq!(r.len(), 1);
         assert!(r[0].replace('\\', "/").ends_with("lib/Vol/Coll/Orc/orc.stl"), "{r:?}");
-        let r = real_paths(&views, View::Files, &v(&["vol", "coll"]), "Orc").unwrap();
+        let r = real_paths(&views, &v(&["vol", "coll"]), "Orc").unwrap();
         assert!(r[0].replace('\\', "/").ends_with("lib/Vol/Coll/Orc"), "{r:?}");
-        assert!(real_paths(&views, View::Files, &p, "gone.stl").is_err());
-        assert!(real_paths(&views, View::Files, &v(&["vol", "nope"]), "orc.stl").is_err());
-    }
-
-    #[test]
-    fn a_virtual_model_node_has_a_real_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = library(dir.path());
-        let views = state.views().unwrap();
-        let r = real_paths(&views, View::Models, &v(&["vol", "coll"]), "orc").unwrap();
-        assert!(r.iter().all(|p| !p.is_empty()));
-        assert!(!reveal_targets(&r).is_empty());
+        assert!(real_paths(&views, &p, "gone.stl").is_err());
+        assert!(real_paths(&views, &v(&["vol", "nope"]), "orc.stl").is_err());
     }
 
     /// Manual check against the real shell (opens Explorer windows): a file, a folder and a

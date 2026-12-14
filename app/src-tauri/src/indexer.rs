@@ -126,7 +126,7 @@ pub const BUSY: &str = "an index run is already in progress";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browse::{self, View};
+    use crate::browse;
     use crate::testutil::library;
 
     #[test]
@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(done.resolved, 1);
         assert_eq!(done.listed, 1);
         let v = views.unwrap();
-        let l = browse::list(&v, View::Files, &["vol".into(), "coll".into(), "elf".into()], &Default::default(), &Default::default(), &Default::default(), &browse::Hide::none());
+        let l = browse::list(&v, &["vol".into(), "coll".into(), "elf".into()], &Default::default(), &Default::default(), &Default::default(), &browse::Hide::none());
         assert_eq!(l.items.len(), 2);
     }
 
@@ -162,6 +162,6 @@ mod tests {
         let (done, views) = run_index(&state.db_path(), None, &AtomicBool::new(false), &mut |_| {});
         assert!(done.ok, "{:?}", done.error);
         assert!(done.warnings.iter().any(|w| w.contains("not found")), "{:?}", done.warnings);
-        assert_eq!(views.unwrap().models.counts[0].models, 2);
+        assert_eq!(views.unwrap().files.counts[0].files, 2);
     }
 }

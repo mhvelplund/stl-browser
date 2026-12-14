@@ -2,7 +2,6 @@
 import type { Duplicates, Hit } from "./api";
 
 export const EMPTY = "No duplicates";
-export const MODELS_TIP = "Find duplicates works in the Files view";
 
 /** `1536` → `1.5 KB`; one decimal below 10, whole numbers above; bytes below 1 KB. */
 export function humanSize(bytes: number): string {

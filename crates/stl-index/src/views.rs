@@ -1,5 +1,6 @@
-//! Build the Models and Files views from the DB. A root that sits inside another root has no
-//! sources of its own; it becomes a volume showing the same content as its folder in the outer one.
+//! Build the Files tree (what the UI browses) and the resolver's model tree (the source of the
+//! generated tags) from the DB. A root that sits inside another root has no sources of its own; it
+//! becomes a volume showing the same content as its folder in the outer one.
 use std::collections::HashMap;
 
 use rusqlite::Connection;
