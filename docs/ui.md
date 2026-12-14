@@ -11,16 +11,14 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   (`commands::window_title()`). It is what the Windows taskbar shows (hover tooltip and preview, and the button label
   when buttons aren't combined) and what the macOS Window menu and Mission Control show. Until setup runs, the window
   has `tauri.conf.json`'s plain `STL Browser`; the page's own `<title>` (`app.html`) is also `STL Browser`.
-- **Toolbar** (`Toolbar.svelte`): Back, Up, breadcrumbs (starting at "Library"), and icon buttons.
-  - **The view toggle** is one button showing the view it switches *to*: a wireframe box (Models) in the Files view, or
-    a page with three lines (Files) in the Models view. Its hover text is "Switch to Models?" / "Switch to Files?".
-  - **Show hidden** is an eye between the view toggle and Search, `aria-pressed` while hidden items are shown (a
+- **Toolbar** (`Toolbar.svelte`): Back, Up, breadcrumbs (starting at "Library"), and icon buttons. The app shows the
+  Files view only, so there is no view toggle.
+  - **Show hidden** is an eye, the first icon button after the breadcrumbs (before Search), `aria-pressed` while hidden items are shown (a
     struck-through eye while they are left out). Its hover text is "Show hidden items" / "Hide hidden items". It is off by
     default and remembered; see [Hidden items](features.md#hidden-items).
   - **Search** is a magnifying glass, `aria-pressed` while the bar is open.
-  - **Find duplicates** (two overlapping squares) follows Search, `aria-pressed` while duplicate results are shown. It
-    is disabled in the Models view with the hover text "Find duplicates works in the Files view"; see
-    [Find duplicates](features.md#find-duplicates).
+  - **Find duplicates** (two overlapping squares) follows Search, `aria-pressed` while duplicate results are shown. Its
+    hover text is "Find duplicate archives in this folder"; see [Find duplicates](features.md#find-duplicates).
   - **Tags** shows or hides the tag panel.
   - **Rescan** is the 🗘 glyph (U+1F5D8, in "Segoe UI Symbol"). Its label is "Rescan folder" inside a folder and
     "Rescan all" at Library.
@@ -29,7 +27,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 - **Search bar** (`SearchBar.svelte`), under the toolbar while search is open:
   - the field, focused when the bar opens, with the placeholder "Search names, tag:name, supported:yes";
   - Free / Word / Regexp as a segmented control;
-  - Aa (case), shown in the Files view only;
+  - Aa (match case);
   - the scope ("in Library", "in coll › orc");
   - an error slot (bad regexp) and the truncation note;
   - the list/tile toggle;
@@ -81,7 +79,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 - **`Tile`:**
   - a button with `title` = the real paths, one per line, for files and padlock items; a folder-like item has no `title`
     and opens the info box instead (`InfoBox`, below);
-  - square art (`TileArt`), a badge top-left (the archive format, or `MODEL`), the name (ellipsis) and `subtitle()`;
+  - square art (`TileArt`), a badge top-left (the archive format), the name (ellipsis) and `subtitle()`;
   - with more than one carousel slot: ‹ › buttons on hover/focus and a `k / n` chip. The arrows don't select or open the
     tile;
   - a **hidden item** (`item.hide` set, listed because Show hidden is on or found by `hidden:`) is dimmed to 45 %
@@ -91,15 +89,15 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
   only, `pointer-events: none`): the real paths, a `--line` rule, the summary, another rule and the tag rows in a
   two-column grid (a dot in `--tag-<kind>` / `--tag-hidden`, the name, `× n`), then `+k more`. Tiles (`Tile`, also in
   `DupeTiles`) and result rows (`ResultList`) ask for it with the `infoHover` action (`infohover.ts`, which holds the
-  rest timer and the close events and tells the one box what to show); the page gives them the view, Show hidden and the
+  rest timer and the close events and tells the one box what to show); the page gives them Show hidden and the
   listing path as Svelte context (`INFO_CONTEXT`), and a hit brings its own `parent`. The box is placed hidden, measured,
   then shown (`place`), so it doesn't flash at the corner. Answers come through `api.infoCache`.
 - **`TileArt`:** a composite is a CSS 2×2 grid, and a pic (or a file's own `sub` picture) is one `<img>`
   (`object-fit: contain`, `draggable="false"`). An id with no url yet shows a pulsing skeleton. A `null` url, or no
   slot, shows `KindIcon`. While the pointer rests on a tile showing a mesh still (`hover` from `Tile`), the turntable
   strip plays over it (`spin.ts`).
-- **`KindIcon`:** inline stroke SVGs: folder (volume, collection, group, folder, variant, part, images, docs), model
-  (hex box), archive (box), mesh, image, other file, and a **box with a padlock** for locked archives. Locked tiles are
+- **`KindIcon`:** inline stroke SVGs: folder, volume, archive (box), mesh, image, other file, and a **box with a
+  padlock** for locked archives. Locked tiles are
   tinted and never open.
 - **`TagDots`:** 8 px dots, one per tag kind, in the lower-right of the art (so the row height doesn't change), and at
   the end of a result row. Props: `tags` (own, solid dots), `inherited` (from folders above) and `inline`. A kind only a
@@ -147,7 +145,7 @@ only UI are in [`features.md`](features.md). The clickable mockup the layout fol
 | `spin.ts` | The turntable strip's url for a mesh still, frame count and hover delay |
 | `dragstart.ts` | The 6 px drag threshold |
 | `info.ts` | Folder info box text and layout: `formatMB`, `summary`, `tagRows` (kind / count / name order, 8-row cap, `moreLabel`), `rowLabel`, the 500 ms `REST_MS` and `movedAway` jitter test, `place` (box position and flipping) |
-| `infocache.ts` | The `folder_info` answers per (view, path, name, Show hidden), `invalidate()`, and dropping answers that were in flight at an invalidation |
+| `infocache.ts` | The `folder_info` answers per (path, name, Show hidden), `invalidate()`, and dropping answers that were in flight at an invalidation |
 | `search.ts` | Highlight runs from char marks (`Array.from`), the relative "where" path, the scope label |
 | `dupes.ts` | Duplicate results: set headers (`N copies · size`), human sizes, flattening sets to hits, the truncation note |
 | `tags.ts` | Kind order and labels, dot kinds (`dotKinds(own, inherited, hide)`: one `{ kind, inherited }` per kind, solid wins, a last hidden dot) and the dots label, grouping, `removalAction`, `mergeTags` for a selection, the Supported toggle (`supportedState`, `flagOp`), the Hidden checkbox and menu (`hideState`, `hideFrom`, `hideEntry`) |
@@ -208,7 +206,7 @@ Some strings are pinned by tests or by the design, so change them with care:
 - the footer `N selected`;
 - the picker title `Extract N items to`;
 - `showing first 1000`;
-- `No duplicates`, `Looking for duplicates…`, `N copies · <size>` and the disabled button's "Find duplicates works in the Files view";
+- `No duplicates`, `Looking for duplicates…` and `N copies · <size>`;
 - the update dialog: "Version X.Y.Z is available (you have A.B.C)", "Version X.Y.Z", "New" / "Fixed" / "Breaking
   changes", "No release notes", the buttons "Not now" ("Cancel" while downloading), "Skip this version" and "Update
   now", "Downloading…" (with `X.X MB` or `X.X of Y.Y MB`), and the status-bar notes "Version X.Y.Z skipped" and

@@ -21,9 +21,9 @@
     info = null;
     pos = null;
     if (!s) return;
-    const { view, path, name, showHidden } = s.target;
+    const { path, name, showHidden } = s.target;
     infoCache
-      .get(view, path, name, showHidden)
+      .get(path, name, showHidden)
       .then((i) => {
         if (mine === ask) info = i;
       })

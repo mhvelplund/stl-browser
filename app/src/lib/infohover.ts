@@ -2,16 +2,15 @@
 // `InfoBox` (mounted once) shows it. The box opens after the pointer has rested on the item and
 // closes on leave, press, scroll, blur or drag, so it can't stay behind (an OLE drag-out swallows
 // the pointer events, so `pointerleave` alone isn't enough).
-import type { View } from "./api";
 import { REST_MS, movedAway } from "./info";
 
 /** The folder to describe: `name` as listed at `path`, and its real paths for the box's first section. */
-export type HoverTarget = { view: View; path: string[]; name: string; real: string[]; showHidden: boolean };
+export type HoverTarget = { path: string[]; name: string; real: string[]; showHidden: boolean };
 
-/** What the page tells its tiles and rows (as Svelte context): the view, whether Show hidden is on,
+/** What the page tells its tiles and rows (as Svelte context): whether Show hidden is on,
  * and the folder the listing shows (a search hit says its own `parent`). */
 export const INFO_CONTEXT = "folder-info";
-export type InfoContext = { view: () => View; showHidden: () => boolean; listPath: () => string[] };
+export type InfoContext = { showHidden: () => boolean; listPath: () => string[] };
 
 /** What the box shows now, and where the pointer rested. */
 export type Shown = { target: HoverTarget; x: number; y: number } | null;

@@ -11,11 +11,11 @@ incrementally, and browsed Explorer-style.
 **Read `docs/index.md` first.** It holds the architecture, the data on disk, the invariants and the testing patterns.
 The docs in `docs/` are the authority on how the app works:
 
-- `docs/features.md`: how each feature behaves and why (indexing, views, thumbnails, drag/extract, open, search, tags,
+- `docs/features.md`: how each feature behaves and why (indexing, the Files view, thumbnails, drag/extract, open, search, tags,
   multi-select).
 - `docs/ui.md`: layout, components, input, the pure TS modules, theme tokens, fixed UI text.
 - `docs/archive-patterns.md`: layout patterns, the model resolver algorithm, the parity baseline and spot checks.
-- `docs/virtual-tree.md`: resolved tables, Models/Files views, naming rules (lowercase, merge, `_1` postfixes, `!` hover
+- `docs/virtual-tree.md`: resolved tables, the Files tree and the internal model tree, naming rules (lowercase, merge, `_1` postfixes, `!` hover
   paths, padlock items), node and tag keys.
 - `docs/known-issues.md`: open problems by area, and ideas not built yet.
 
@@ -26,9 +26,9 @@ cargo test --workspace                                   # all Rust tests
 cargo test -p stl-scan --test nested                     # one integration test file
 cargo test -p stl-index --test db <name_filter>          # one test by name
 STL_BROWSER_RAR_FIXTURE=<some.rar> cargo test -p stl-scan --test rar -- --ignored   # RAR test, needs a real file
-STL_BROWSER_DRAG_CHECK="models|<folder>|<name>" cargo test -p app --lib drag_real -- --ignored   # real-data drop; needs an indexed STL_BROWSER_HOME
+STL_BROWSER_DRAG_CHECK="<folder>|<name>" cargo test -p app --lib drag_real -- --ignored   # real-data drop; needs an indexed STL_BROWSER_HOME
 cargo run --release -p stl-index --bin stlx -- add <dir> | index | extract <entry_id> <out>   # dev CLI
-cargo run --release -p stl-index --bin stlx -- tree models|files [<path>] [--depth N] [--real]  # print a view
+cargo run --release -p stl-index --bin stlx -- tree [<path>] [--depth N] [--real]  # print the Files tree
 cargo run --release -p stl-index --bin stlx -- parity <other.db>       # compare resolved tables with another index (+ spot-checks.json in the app dir)
 npm --prefix app run tauri dev                           # launch the app
 npm --prefix app run build:exe                           # release exe only -> target/release/stl-browser-<version>.exe
@@ -46,8 +46,9 @@ Set `STL_BROWSER_HOME=<scratch dir>` for `stlx` and test runs so they don't touc
 Cargo workspace (`crates/*` + `app/src-tauri`), layered so I/O stays out of the core:
 
 - `crates/stl-core`: pure logic, no I/O. `names.rs` (file kinds, name heuristics); `resolve/` (the model resolver, a
-  faithful port of the prototype: physical/logical trees, model detection, asset attachment, unit collapse);
-  `vtree/` (the tree type, naming rules and hover paths, `models.rs` and `files.rs` view builders fed by row structs,
+  faithful port of the prototype: physical/logical trees, model detection, asset attachment, unit collapse; it only
+  feeds the generated tags now); `vtree/` (the tree type, naming rules and hover paths, `files.rs` (the Files tree the
+  app shows) and `models.rs` (the internal model tree behind the generated tags) builders fed by row structs,
   `search.rs`, `filter.rs` with the shown file endings, and `tags.rs` with tag kinds, query parsing, effective tags and
   tag matching).
 - `crates/stl-scan`: archive access. `archive.rs` puts ZIP/7Z/RAR behind one `Archive` trait (`open`); `nested.rs` lists
@@ -71,10 +72,10 @@ Cargo workspace (`crates/*` + `app/src-tauri`), layered so I/O stays out of the 
   (`shown_extensions`, `check_for_updates`, once at startup); `db.rs` holds schema + migrations; `scanstore.rs` holds
   `add_root` / `scan_root` (incremental rescan by size, mtime and folder file-name fingerprint; errored sources retried;
   vanished sources deleted; a root inside another root is skipped); `resolvestore.rs` holds `index_all` (scan, then
-  re-resolve changed collections per (root, collection)); `views.rs` loads rows and builds both views (inner roots
-  become alias volumes; heroes and posters get their entry); `thumbstore.rs` sorts thumbnail requests into ready,
+  re-resolve changed collections per (root, collection)); `views.rs` loads rows and builds the Files tree and the
+  internal model tree (inner roots become alias volumes; heroes and posters get their entry); `thumbstore.rs` sorts thumbnail requests into ready,
   failed and jobs; `tagstore.rs` reads and writes user tags and hides (keyed by real path); `export.rs` locates an export plan's files and writes them to a folder (Extract to…); `parity.rs` backs `stlx parity`. `bin/stlx.rs` is the dev CLI.
-- `app/src-tauri`: Tauri shell (`lib.rs` setup and the `thumb` protocol, `state.rs` with the cached view trees, the
+- `app/src-tauri`: Tauri shell (`lib.rs` setup and the `thumb` protocol, `state.rs` with the cached Files tree, the
   index busy flag and the thumbnail service, `commands.rs`, `browse.rs` for `list_folder` and carousel slots,
   `indexer.rs` for background index runs, `thumbs.rs` for thumbnail requests, workers and `thumb-ready`, `export.rs` for `begin_drag` and `extract_to`,
   `update.rs` for the startup update check against GitHub releases and Update now; the fetch is injected so tests never hit the network).

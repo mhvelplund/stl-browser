@@ -15,7 +15,6 @@ function item(o: Partial<Item>): Item {
     fileKind: null,
     openable: true,
     children: 0,
-    models: 0,
     files: 0,
     images: 0,
     composite: [],

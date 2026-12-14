@@ -2,7 +2,7 @@
   // A virtualized grid: only the rows in view (plus a few) are in the DOM.
   import { untrack } from "svelte";
   import type { SvelteMap } from "svelte/reactivity";
-  import type { Item, View } from "./api";
+  import type { Item } from "./api";
   import { gridHits, type Rect } from "./band";
   import { bandGesture } from "./bandgesture";
   import { current, type Extras } from "./carousel";
@@ -12,7 +12,6 @@
 
   let {
     items,
-    view,
     selected,
     scroll,
     onSelect,
@@ -33,7 +32,6 @@
     reveal = null,
   }: {
     items: T[];
-    view: View;
     /** The selected tiles' `idOf`. */
     selected: ReadonlySet<string>;
     /** Scroll position to restore whenever `items` changes. */
@@ -160,7 +158,6 @@
         {#each row.tiles as item (idOf(item))}
           <Tile
             {item}
-            {view}
             selected={selected.has(idOf(item))}
             slot={current(item, chosen, extras)}
             caption={captionOf?.(item)}

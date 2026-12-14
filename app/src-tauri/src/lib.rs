@@ -67,7 +67,6 @@ pub fn run() {
             commands::app_info,
             commands::version::app_version,
             commands::list_folder,
-            commands::locate,
             commands::search,
             commands::find_duplicates,
             commands::folder_info,

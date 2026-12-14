@@ -2,7 +2,7 @@
 //!
 //!   stlx add <dir>                  register a folder as a root
 //!   stlx index                      scan all roots and resolve changed collections
-//!   stlx tree models|files [<path>] [--depth N] [--real]   print a view
+//!   stlx tree [<path>] [--depth N] [--real]   print the Files tree
 //!   stlx extract <entry_id> <out>   extract one indexed file
 //!   stlx parity <prototype.db>      compare the resolved tables with the prototype's
 use std::path::PathBuf;
@@ -56,7 +56,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 t.elapsed().as_secs_f64()
             );
         }
-        ["tree", view, rest @ ..] => tree(&conn, view, rest)?,
+        ["tree", rest @ ..] => tree(&conn, rest)?,
         ["parity", proto] => parity(&conn, proto)?,
         ["extract", id, out] => {
             let (kind, path, chain): (String, String, String) = conn.query_row(
@@ -81,7 +81,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-const USAGE: &str = "usage: stlx add <dir> | index | extract <entry_id> <out> | tree models|files [<path>] [--depth N] [--real] \
+const USAGE: &str = "usage: stlx add <dir> | index | extract <entry_id> <out> | tree [<path>] [--depth N] [--real] \
                      | parity <prototype.db>";
 
 /// Compare our resolved tables with the prototype's DB (opened read-only, never migrated).
@@ -146,13 +146,9 @@ fn parity(conn: &rusqlite::Connection, proto: &str) -> Result<(), Box<dyn std::e
     Ok(())
 }
 
-/// Print a view (or the subtree at `path`) as an indented list.
-fn tree(conn: &rusqlite::Connection, view: &str, args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
-    let t = match view {
-        "models" => views::models_view(conn)?,
-        "files" => views::files_view(conn)?,
-        _ => return Err(USAGE.into()),
-    };
+/// Print the Files tree (or the subtree at `path`) as an indented list.
+fn tree(conn: &rusqlite::Connection, args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
+    let t = views::files_view(conn)?;
     let (mut path, mut depth, mut real) = ("", usize::MAX, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
