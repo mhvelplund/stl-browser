@@ -129,6 +129,26 @@ when a review defers them.
 - **Files opened from archives stay in `%TEMP%`** until the next app start, and one still open in its app then isn't
   deleted.
 
+## Delete
+
+- **Files inside RAR archives can't be deleted** (there is no RAR writer); they are refused up front. A whole RAR can.
+- **Rewriting a 7z re-encodes everything kept**, one pass, LZMA2, not solid: slow for a big archive, the result can be
+  bigger than the original, and the original's compression settings and solid blocks are not kept. ZIPs are copied
+  raw.
+- **No undo of a rewrite beyond the bin:** the original archive is in the Recycle Bin / Trash, so undo means restoring
+  it by hand over the new one.
+- **Rewriting needs room for a full copy** of the archive in its folder (and of each changed nested archive in the
+  temp folder, or in memory up to 256 MiB).
+- **No progress for a long delete:** the status bar says "Deleting…" until it is done, and it can't be stopped.
+- **Network drives without a recycle bin:** Windows asks before deleting for good (`FOF_WANTNUKEWARNING`); that dialog
+  has no owner window. Declining it counts as a failure, and an archive is left as it was.
+- **The size is a mix:** files on disk count their disk size, archive members their unpacked size, and a locked archive
+  inside another counts 0.
+- **The macOS Trash path has not been tried on a Mac yet** (it compiles behind `cfg(target_os = "macos")`).
+- **No test drives the UI**: the menu entry, the Del key and `DeleteDialog` were checked by type check and the
+  pure-module tests (`delete.ts`) only. The real recycle bin is tried by an ignored test
+  (`cargo test -p app --lib real_recycle_bin -- --ignored`).
+
 ## Accessibility and polish
 
 - **Tab can't reach tiles outside the rendered rows**, and there are no arrow keys in the grid (and no keyboard-only

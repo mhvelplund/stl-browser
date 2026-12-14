@@ -1,5 +1,6 @@
 mod browse;
 mod commands;
+mod delete;
 mod export;
 mod indexer;
 mod reveal;
@@ -88,6 +89,8 @@ pub fn run() {
             export::extract_to,
             export::cancel_extract,
             export::open_file,
+            delete::delete_plan,
+            delete::delete_items,
             reveal::reveal,
             reveal::reveal_menu_label,
             update::check_update,

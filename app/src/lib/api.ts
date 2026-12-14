@@ -122,6 +122,24 @@ export type ExtractDone = {
  * files of hidden items left out because Show hidden is off. */
 export type DragInfo = { files: number; skipped: number; hidden: number };
 
+/** One item a delete takes, with the real paths deleted for it. */
+export type DeleteItem = { name: string; real: string[] };
+/** A merged folder that stands for several folders on disk. */
+export type Merged = { name: string; folders: number };
+/** What the delete confirmation shows. */
+export type DeletePlan = {
+  items: DeleteItem[];
+  /** Bytes: on-disk sizes, and the unpacked size of archive members. */
+  size: number;
+  /** Every archive that will be rewritten (each level of a nested one). */
+  archives: string[];
+  merged: Merged[];
+  /** "Recycle Bin" or "Trash"; null where things are deleted for good. */
+  bin: string | null;
+};
+/** The result of a delete: real paths `deleted` of `total`, one error per failed path or archive. */
+export type DeleteDone = { items: number; deleted: number; total: number; errors: string[] };
+
 /** Hidden items are left out of listings, counts, carousels and searches unless `showHidden`. */
 export const listFolder = (path: string[], showHidden: boolean) => invoke<Listing>("list_folder", { path, showHidden });
 /** Open a file in its Windows app (extracted to a temp folder first if it is in an archive). */
@@ -229,6 +247,10 @@ export const editTags = (targets: Target[], op: EditOp, kind: TagKind, tag: stri
 export const beginDrag = (targets: Target[], showHidden: boolean) => invoke<DragInfo>("begin_drag", { targets, showHidden });
 export const extractTo = (targets: Target[], dest: string, showHidden: boolean) =>
   invoke<void>("extract_to", { targets, dest, showHidden });
+/** What deleting `targets` would do, or why it can't be done. */
+export const deletePlan = (targets: Target[]) => invoke<DeletePlan>("delete_plan", { targets });
+/** Delete `targets`, then rescan what changed (`index-progress`, `index-done`). */
+export const deleteItems = (targets: Target[]) => invoke<DeleteDone>("delete_items", { targets });
 
 export const onIndexProgress = (cb: (p: IndexProgress) => void): Promise<UnlistenFn> =>
   listen<IndexProgress>("index-progress", (e) => cb(e.payload));

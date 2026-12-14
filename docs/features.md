@@ -337,6 +337,62 @@ the item, with the item selected (`reveal.rs`, command `reveal`).
 - **macOS and other targets:** the file or archive on disk is revealed with `tauri_plugin_opener::reveal_item_in_dir`;
   Finder and other file managers can't browse into archives. One window per distinct file on disk.
 
+## Delete
+
+Right-click → **Delete** (on a tile, a search hit or a duplicate hit), or **Delete N items** on a selection, or the
+**Del** key (Cmd+Backspace on macOS) with one or more items selected, in a listing or in the results, deletes them
+after one confirmation for the whole set (`delete.rs`, commands `delete_plan` and `delete_items`; archive rewriting in
+`stl-scan::rewrite`).
+
+- **Targets** are `Target { path, name }`, as for drag and Extract to…, resolved with `nodes_for` (a target inside
+  another target is dropped), so search and duplicate hits from many folders go together. Locked archives are
+  targets like any other item.
+- **Real paths:** each item's real paths are what is deleted. A merged folder (names that differ only in case) stands
+  for all of its real paths, and all of them go. Real paths are deduplicated, and one inside another is dropped. The
+  part on disk is compared without case (as Windows and macOS do), the paths inside an archive with case (`Orc/` and
+  `orc/` are two folders in a zip).
+- **Split at archive boundaries** (`browse::segments`, shared with Reveal): a real path with no `!` boundary is a file,
+  folder or whole archive on disk. Otherwise it is a member (file, folder, or nested archive) of the archive on disk,
+  with the path inside each nested level.
+- **On disk**, the item goes to the **Recycle Bin** on Windows (`SHFileOperationW` with `FOF_ALLOWUNDO`; where a drive
+  has no recycle bin, `FOF_WANTNUKEWARNING` makes Windows ask before deleting for good) or the **Trash** on macOS
+  (`NSFileManager trashItemAtURL`). Other targets delete for good (`delete::to_bin`).
+- **Inside archives:** ZIP and 7Z, nested ones too. All the members to delete from one archive on disk are grouped
+  into one `Edit` tree, and the archive is rewritten once: each nested level that holds a change is read (in memory up
+  to 256 MiB, else a temp file), rewritten to a temp file and verified, then stored in its parent under its raw name,
+  up to the archive on disk. A folder removes every member below it; member names with `\` match their `/` paths.
+  - ZIP members that stay are copied raw (`raw_copy_file`): no recompression, lossless and fast. The archive comment
+    is kept.
+  - 7Z members that stay are decoded and encoded again (LZMA2, one pass, not solid), so a big 7z takes a while.
+- **Atomic replace** (`rewrite::replace_archive`): the new archive is written to `.<name>.stl-browser-<pid>-<n>.part`
+  in the same folder, flushed to disk and verified (it opens and lists the expected number of files). Only then does
+  the original go to the bin, and the new file is renamed into its place. If building or verifying fails, or the bin
+  refuses, the original is untouched and the temp file is removed. If the rename fails after the original went to the
+  bin, the error says to restore it from there. A removal that matches no member (the archive changed since it was
+  indexed) is an error, and that archive is left alone.
+- **RAR:** anything whose real path goes *into* a RAR, at any depth, is refused before anything is touched, naming the
+  item and the RAR ("… is inside the RAR archive Pack.rar: files inside RAR archives can't be deleted"). A RAR on
+  disk is deleted whole, and a RAR nested in a zip or 7z is removed as a member of it. Other archive kinds are refused
+  the same way.
+- **Locked archives** are deleted whole: on disk, or as a member of an unlocked zip or 7z. A member is removed or kept
+  by its name only, so a locked archive is never opened or decrypted.
+- **Library folders** (volumes, the added roots) can't be deleted; the plan is refused.
+- **Plan first:** `delete_plan` resolves the targets, splits the real paths and checks everything (RAR, missing files,
+  volumes) without touching anything. It is what the confirmation shows: the items with their real paths, the total
+  size (files, folders and archives on disk as they are on disk, archive members by their unpacked size), each archive
+  that will be rewritten (every nested level by its real path), the merged folders, and where things go (`bin`).
+  `delete_items` plans again from the current tree, so nothing runs if the plan fails.
+- **Busy:** refused while an index run or an extraction is busy (the menu entry is left out then). `delete_items`
+  claims the index guard (`try_begin_index`) for the whole delete, so no run can start in between.
+- **Errors:** each disk item and each archive succeeds or fails on its own; the rest still go.
+  `DeleteDone { items, deleted, total, errors }` counts real paths. The status bar shows "Deleted N items", or
+  "Deleted k of n · <first error>" / "Could not delete: <error>".
+- **Rescan:** under the same guard, a scoped index run (`indexer::start_index_with`) over the folders that held deleted
+  disk items and the rewritten archives (none inside another) follows, so `index-done` refreshes the listing, an open
+  search and the duplicates, and the selection is pruned.
+- **User data is kept:** tags, hidden flags and chosen thumbnails of deleted paths stay (like any vanished path), so
+  restoring from the bin brings them back.
+
 ## Search
 
 - **Scope:** the folder open when the search bar opened, and everything below it, never the folder itself. If the
